@@ -1,6 +1,6 @@
 import { clearLanguageOf, detectLanguage, strayLanguageOf } from './language-detect'
 import { isCloudMode, llmFetch } from './llm-gateway'
-import { huggingFaceHome, speechModelsDir, envFilePath, localFfmpegPath, pythonPath, scriptPath, voiceDataDir } from './app-paths'
+import { huggingFaceEnv, speechModelsDir, envFilePath, localFfmpegPath, pythonPath, scriptPath, voiceDataDir } from './app-paths'
 import { spawn, ChildProcess } from 'child_process'
 import { stripLookTags } from './script/look-tags'
 import fs from 'fs'
@@ -145,7 +145,7 @@ export class VoiceService {
     const ffmpeg = localFfmpegPath()
     if (ffmpeg && !env.CAPRI_FFMPEG) env.CAPRI_FFMPEG = ffmpeg
     // Whisper's model weighs about 500 MB
-    env.HF_HOME = huggingFaceHome()
+    Object.assign(env, huggingFaceEnv())
     return env
   }
 
@@ -302,7 +302,9 @@ export class VoiceService {
     const key = this.qwenKey(normalizeQwenConfig(this.getConfig()?.qwen3_tts))
     if (this.ttsLoadedKey === key) return
     const out = path.join(os.tmpdir(), `capri_tts_warm_${Date.now()}.mp3`)
-    void this.requestTts({ text: 'Ready.', lang: 'en', out, fresh: true, cfg: { _strict: true } }, key).then(() => {
+    void this.requestTts({ text: 'Ready.', lang: 'en', out, fresh: true, cfg: { _strict: true } }, key).then((res) => {
+      // Without this a Qwen that cannot start looks like a Qwen that is just slow
+      if (!res.success) console.warn(`[VoiceService] Qwen3-TTS could not start: ${res.error || 'unknown error'}`)
       try {
         if (fs.existsSync(out)) fs.unlinkSync(out)
       } catch {}

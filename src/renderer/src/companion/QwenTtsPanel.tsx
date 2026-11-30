@@ -23,6 +23,8 @@ export const QwenTtsPanel: React.FC<Props> = ({ value, onChange, phrase, onStatu
   const t = useT()
   // Not installed until the check says so: the download button must stay reachable when it cannot answer
   const [installed, setInstalled] = useState(false)
+  // Why it is not ready (a package is missing, PyTorch cannot use the GPU, the model is half downloaded)
+  const [notReady, setNotReady] = useState('')
   const [checking, setChecking] = useState(true)
   const [installing, setInstalling] = useState(false)
   const [installLog, setInstallLog] = useState('')
@@ -47,10 +49,14 @@ export const QwenTtsPanel: React.FC<Props> = ({ value, onChange, phrase, onStatu
     window.api.setup
       .qwenStatus({ mode: valueRef.current.mode, model_size: valueRef.current.model_size })
       .then((status) => {
-        if (check === checkRef.current) setInstalled(!!status.ready)
+        if (check !== checkRef.current) return
+        setInstalled(!!status.ready)
+        setNotReady(status.ready ? '' : status.reason || '')
       })
       .catch(() => {
-        if (check === checkRef.current) setInstalled(false)
+        if (check !== checkRef.current) return
+        setInstalled(false)
+        setNotReady('')
       })
       .finally(() => {
         if (check === checkRef.current) setChecking(false)
@@ -307,6 +313,9 @@ export const QwenTtsPanel: React.FC<Props> = ({ value, onChange, phrase, onStatu
             {installing ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
             <span>{installing ? t('vs_qwenInstalling') : t('vs_qwenInstall')}</span>
           </button>
+          {notReady && !/^(voice environment missing|not downloaded|qwen-tts is not installed)$/.test(notReady) && (
+            <span className="text-[12px] text-amber-400 block break-words">{t('vs_qwenIncomplete', { reason: notReady })}</span>
+          )}
           <span className="text-[12px] text-stone-500 block">{t('vs_qwenInstallHelp', { size: qwenDownloadSize(value) })}</span>
           {installLog && <span className="text-[12px] text-stone-400 block cp-mono truncate">{installLog}</span>}
         </div>

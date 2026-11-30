@@ -51,6 +51,11 @@ export function qwenDownloadSize(cfg: Pick<QwenTtsConfig, 'mode' | 'model_size'>
   return effectiveQwenSize(cfg) === '1.7B' ? '4.5 GB' : '2.5 GB'
 }
 
+/** The same download in bytes, for checking the free space first */
+export function qwenDownloadBytes(cfg: Pick<QwenTtsConfig, 'mode' | 'model_size'>): number {
+  return (effectiveQwenSize(cfg) === '1.7B' ? 4.5 : 2.5) * 1024 ** 3
+}
+
 export function normalizeQwenConfig(raw: Partial<QwenTtsConfig> | undefined): QwenTtsConfig {
   const c = { ...DEFAULT_QWEN_CONFIG, ...(raw || {}) }
   return {

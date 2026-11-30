@@ -94,3 +94,13 @@ export function speechModelsDir(): string {
 export function huggingFaceHome(): string {
   return isMac ? speechModelsDir() : storageDir('whisper') || process.env.HF_HOME || path.join(os.homedir(), '.cache', 'huggingface')
 }
+
+/**
+ * Environment that makes every Python process use the same Hugging Face cache as the inventory,
+ * the storage move and the removal here. HF_HUB_CACHE wins over HF_HOME, so a user's own
+ * HF_HUB_CACHE variable can no longer send the models somewhere this code does not look.
+ */
+export function huggingFaceEnv(): NodeJS.ProcessEnv {
+  const home = huggingFaceHome()
+  return { HF_HOME: home, HF_HUB_CACHE: path.join(home, 'hub'), HUGGINGFACE_HUB_CACHE: path.join(home, 'hub') }
+}

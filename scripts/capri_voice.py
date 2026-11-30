@@ -580,6 +580,10 @@ def load_qwen_tts(mode: str, size: str):
     key = (mode, size)
     if _qwen_state["model"] is not None and _qwen_state["key"] == key:
         return _qwen_state["model"], _qwen_state["device"]
+    # The worker never starts loading on a half-installed environment: a missing package or a
+    # PyTorch that cannot see the GPU would otherwise run anyway, very slowly or with odd errors
+    if os.environ.get("CAPRI_TTS_WORKER") == "1":
+        qwen_preflight()
     import torch
     from qwen_tts import Qwen3TTSModel
 
@@ -603,6 +607,10 @@ def load_qwen_tts(mode: str, size: str):
     else:
         device, dtype = "cpu", torch.float32
 
+    if device == "cpu" and os.environ.get("CAPRI_TTS_WORKER") == "1":
+        problem = qwen_accelerator_problem("cpu", qwen_expected_accelerator(), getattr(torch, "__version__", "?"))
+        if problem:
+            raise RuntimeError(problem)
     kwargs = {"device_map": device, "dtype": dtype}
     kwargs["attn_implementation"] = "sdpa"
     if device.startswith("cuda"):
@@ -614,9 +622,8 @@ def load_qwen_tts(mode: str, size: str):
     repo = QWEN_TTS_REPOS[key]
     sys.stderr.write(f"[Qwen3-TTS] Loading {repo} on {device} ({kwargs['attn_implementation']})\n")
     # qwen-tts also inspects files through the Hub API when given a repo id. Resolve the
-    # snapshot first so an explicitly downloaded model can actually load while offline.
-    from huggingface_hub import snapshot_download
-    model_path = snapshot_download(repo, local_files_only=os.environ.get("CAPRI_ALLOW_MODEL_DOWNLOAD") != "1")
+    # folder first so an explicitly downloaded model can actually load while offline.
+    model_path = qwen_model_path(repo)
     model = Qwen3TTSModel.from_pretrained(model_path, **kwargs)
     _qwen_state.update({"key": key, "model": model, "device": device})
     return model, device
@@ -951,7 +958,7 @@ def get_whisper_model(requested: str = None):
             if sys.platform == "darwin" or ctranslate2.get_cuda_device_count() == 0:
                 _whisper_models[model_name] = cpu_whisper_model(model_name)
                 return _whisper_models[model_name]
-            model = WhisperModel(model_name, device="cuda", compute_type="float16")
+            model = WhisperModel(whisper_source(model_name), device="cuda", compute_type="float16")
             # The model loads fine without NVIDIA's libraries and only fails when it first works.
             # After that failure the same model hangs forever, so it's tried once, right here.
             import numpy
@@ -969,7 +976,7 @@ def cpu_whisper_model(model_name: str = None):
     from faster_whisper import WhisperModel
     # Up to 8 threads: measured a bit quicker than the default on an 8-core laptop
     threads = min(8, os.cpu_count() or 4)
-    return WhisperModel(whisper_model_name(model_name), device="cpu", compute_type="int8", cpu_threads=threads, **mac_model_options())
+    return WhisperModel(whisper_source(whisper_model_name(model_name)), device="cpu", compute_type="int8", cpu_threads=threads, **mac_model_options())
 
 # Names Whisper would otherwise mishear. The prompt also pulls it towards its own language, so the
 # Spanish and English phrases only go to those two.
@@ -1193,32 +1200,51 @@ def run_tts_worker():
 
 
 QWEN_PENDING_MARK = ".capri-download-pending"
+# Models are downloaded as plain files into this folder inside the repo folder of the Hugging Face
+# cache. The cache's own layout (blobs/ + snapshots/ linking to them) needs symbolic links, which
+# exFAT and FAT32 disks do not have; older downloads in that layout keep working as they are.
+QWEN_LOCAL_DIRNAME = "capri-files"
+QWEN_MANIFEST = ".capri-complete.json"
+
+
+def hf_hub_cache() -> str:
+    try:
+        from huggingface_hub import constants
+        return constants.HF_HUB_CACHE
+    except Exception:
+        for name in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
+            if os.environ.get(name):
+                return os.environ[name]
+        home = os.environ.get("HF_HOME") or os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"), "huggingface")
+        return os.path.join(home, "hub")
 
 
 def qwen_repo_dir(repo: str) -> str:
-    from huggingface_hub import constants
-    return os.path.join(constants.HF_HUB_CACHE, "models--" + repo.replace("/", "--"))
+    return os.path.join(hf_hub_cache(), "models--" + repo.replace("/", "--"))
 
 
-def qwen_snapshot_problem(snap: str) -> str:
-    """Why a downloaded snapshot cannot be used, or an empty string when it looks complete."""
-    if not os.path.isdir(snap):
-        return "snapshot folder missing"
-    blobs = os.path.join(os.path.dirname(os.path.dirname(snap)), "blobs")
-    if os.path.isdir(blobs) and any(n.endswith(".incomplete") for n in os.listdir(blobs)):
-        return "download unfinished"
+def qwen_local_dir(repo: str) -> str:
+    return os.path.join(qwen_repo_dir(repo), QWEN_LOCAL_DIRNAME)
+
+
+def qwen_files_problem(folder: str) -> str:
+    """Why a model folder cannot be used, or an empty string when it looks complete."""
+    if not os.path.isdir(folder):
+        return "model folder missing"
     weights = 0
-    for root, _dirs, files in os.walk(snap):
+    for root, _dirs, files in os.walk(folder):
+        if os.sep + ".cache" in root[len(folder):]:
+            continue
         for name in files:
             if not os.path.exists(os.path.join(root, name)):  # a link whose file never arrived
                 return f"{name} is missing"
             if name.endswith((".safetensors", ".bin")):
                 weights += 1
-    if not os.path.exists(os.path.join(snap, "config.json")):
+    if not os.path.exists(os.path.join(folder, "config.json")):
         return "config.json is missing"
     if not weights:
         return "no model weights"
-    index = os.path.join(snap, "model.safetensors.index.json")
+    index = os.path.join(folder, "model.safetensors.index.json")
     if os.path.exists(index):
         try:
             with open(index, "r", encoding="utf-8") as f:
@@ -1226,50 +1252,378 @@ def qwen_snapshot_problem(snap: str) -> str:
         except Exception:
             return "weights index unreadable"
         for shard in shards:
-            if not os.path.exists(os.path.join(snap, shard)):
+            if not os.path.exists(os.path.join(folder, shard)):
                 return f"{shard} is missing"
     return ""
 
 
-def check_qwen(mode: str, size: str):
-    """Offline: is this model fully on disk? Prints {"ready": bool, "reason": str}."""
-    from huggingface_hub import snapshot_download
+def qwen_snapshot_problem(snap: str) -> str:
+    """Same, for a snapshot of the Hugging Face cache (the layout older downloads used)."""
+    if not os.path.isdir(snap):
+        return "snapshot folder missing"
+    blobs = os.path.join(os.path.dirname(os.path.dirname(snap)), "blobs")
+    if os.path.isdir(blobs) and any(n.endswith(".incomplete") for n in os.listdir(blobs)):
+        return "download unfinished"
+    return qwen_files_problem(snap)
 
-    mode = mode if mode in ("custom", "clone", "design") else "custom"
-    size = "1.7B" if mode == "design" or size == "1.7B" else "0.6B"
-    repo = QWEN_TTS_REPOS[(mode, size)]
-    reason = ""
+
+def qwen_listing(folder: str) -> dict:
+    """Every file of a downloaded model with its size, minus the downloader's own bookkeeping."""
+    found = {}
+    for root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d != ".cache"]
+        for name in files:
+            if name == QWEN_MANIFEST:
+                continue
+            full = os.path.join(root, name)
+            found[os.path.relpath(full, folder).replace(os.sep, "/")] = os.path.getsize(full)
+    return found
+
+
+def qwen_local_problem(folder: str) -> str:
+    """Why the symlink-free download cannot be used yet, or an empty string when it is complete."""
+    if not os.path.isdir(folder):
+        return "not downloaded"
+    unfinished = os.path.join(folder, ".cache", "huggingface", "download")
+    if os.path.isdir(unfinished) and any(n.endswith(".incomplete") for n in os.listdir(unfinished)):
+        return "download unfinished"
+    manifest = os.path.join(folder, QWEN_MANIFEST)
+    if not os.path.exists(manifest):
+        return "download unfinished"  # written only once every file is on disk
+    try:
+        with open(manifest, "r", encoding="utf-8") as f:
+            expected = json.load(f).get("files", {})
+    except Exception:
+        return "download record unreadable"
+    for rel, size in expected.items():
+        path = os.path.join(folder, *rel.split("/"))
+        if not os.path.isfile(path):
+            return f"{rel} is missing"
+        if os.path.getsize(path) != size:
+            return f"{rel} is incomplete"
+    return qwen_files_problem(folder)
+
+
+def qwen_model_path(repo: str) -> str:
+    """The folder to load a model from: the symlink-free download, else the cache's snapshot."""
+    local = qwen_local_dir(repo)
+    if not qwen_local_problem(local):
+        return local
+    from huggingface_hub import snapshot_download
+    return snapshot_download(repo, local_files_only=os.environ.get("CAPRI_ALLOW_MODEL_DOWNLOAD") != "1")
+
+
+def qwen_resolve(repo: str):
+    """(path, "") when a complete copy of the model is on disk, else ("", why not)."""
+    local = qwen_local_dir(repo)
+    local_reason = qwen_local_problem(local)
+    if not local_reason:
+        return local, ""
+    reason = local_reason
+    try:
+        from huggingface_hub import snapshot_download
+        snap = snapshot_download(repo, local_files_only=True)
+        legacy = qwen_snapshot_problem(snap)
+        if not legacy:
+            return snap, ""
+        reason = legacy
+    except Exception:
+        pass
+    # An unfinished download marker from either layout
     if os.path.exists(os.path.join(qwen_repo_dir(repo), QWEN_PENDING_MARK)):
         reason = "download unfinished"
-    else:
+    return "", reason
+
+
+# ----------------------------------------------------------------------------------------------
+# The Python side of Qwen3-TTS: is everything it needs installed, and does PyTorch use the GPU?
+# ----------------------------------------------------------------------------------------------
+
+# Packages the model code uses directly; the rest comes from what qwen-tts itself declares
+QWEN_CORE_IMPORTS = ("torch", "torchaudio", "soundfile", "transformers", "qwen_tts")
+# Declared dependencies that are imported to prove they work, with the name they import as.
+# (gradio is only the demo UI: its presence is checked, its import is not worth the seconds)
+QWEN_IMPORT_NAMES = {"librosa": "librosa", "accelerate": "accelerate", "einops": "einops", "onnxruntime": "onnxruntime", "sox": "sox"}
+
+
+def qwen_expected_accelerator() -> str:
+    """What this PC should run Qwen on: "cuda" (NVIDIA present), "mps" (Apple Silicon) or "" (CPU only)."""
+    import platform
+    import shutil
+    if sys.platform == "darwin":
+        return "mps" if platform.machine() == "arm64" else ""
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return ""
+    try:
+        out = subprocess.run([exe, "-L"], capture_output=True, text=True, timeout=10)
+        return "cuda" if out.returncode == 0 and "GPU" in out.stdout else ""
+    except Exception:
+        return ""
+
+
+def qwen_accelerator_problem(device: str, expected: str, torch_version: str) -> str:
+    """The reason Qwen should not run on this device, or an empty string."""
+    if device != "cpu" or not expected or os.environ.get("CAPRI_QWEN_ALLOW_CPU") == "1":
+        return ""
+    gpu = "an NVIDIA GPU" if expected == "cuda" else "the Apple GPU"
+    return (f"This PC has {gpu} but PyTorch {torch_version} cannot use it (CPU-only build, or a CUDA driver that is too old). "
+            "Qwen3-TTS would run on the CPU, which is far too slow. Run the Qwen3-TTS install again to repair PyTorch.")
+
+
+def qwen_declared_requirements():
+    """[(distribution name, full requirement text)] of what the installed qwen-tts says it needs."""
+    from importlib import metadata
+    try:
+        raw = metadata.requires("qwen-tts") or []
+    except metadata.PackageNotFoundError:
+        return None
+    out = []
+    try:
+        from packaging.requirements import Requirement
+    except Exception:
+        Requirement = None
+    for line in raw:
+        if Requirement is not None:
+            try:
+                req = Requirement(line)
+            except Exception:
+                continue
+            if req.marker is not None:
+                try:
+                    if not req.marker.evaluate({"extra": ""}):
+                        continue
+                except Exception:
+                    continue
+            out.append((req.name, f"{req.name}{req.specifier}" if str(req.specifier) else req.name))
+        else:
+            if ";" in line:
+                continue
+            m = re.match(r"^\s*([A-Za-z0-9_.\-]+)\s*(?:\[[^\]]*\])?\s*([<>=!~][^;]*)?", line)
+            if m:
+                out.append((m.group(1), (m.group(1) + (m.group(2) or "").replace(" ", "")).strip()))
+    return out
+
+
+def qwen_environment_report() -> dict:
+    """Everything that has to be true for Qwen3-TTS to run properly, without loading a model."""
+    from importlib import metadata
+    report = {"ready": False, "reason": "", "missing": [], "wrong": [], "broken": [], "fix": [], "device": "", "expected": "", "device_problem": "", "torch": "", "note": ""}
+    declared = qwen_declared_requirements()
+    if declared is None:
+        report.update(reason="qwen-tts is not installed", missing=["qwen-tts"], fix=["qwen-tts"])
+        return report
+    try:
+        from packaging.version import Version
+        from packaging.requirements import Requirement
+    except Exception:
+        Version = Requirement = None
+    needed = list(declared) + [(n, n) for n in ("soundfile", "torch", "torchaudio") if n not in {d[0].lower() for d in declared}]
+    for name, text in needed:
         try:
-            snap = snapshot_download(repo, local_files_only=True)
-            reason = qwen_snapshot_problem(snap)
-        except Exception:
-            reason = "not downloaded"
-    print(json.dumps({"ready": not reason, "reason": reason, "mode": mode, "size": size}), flush=True)
+            have = metadata.version(name)
+        except metadata.PackageNotFoundError:
+            report["missing"].append(name)
+            report["fix"].append(text)
+            continue
+        if Requirement is not None and Version is not None and text != name:
+            try:
+                if not Requirement(text).specifier.contains(Version(have), prereleases=True):
+                    report["wrong"].append(f"{name} {have} (needs {text[len(name):]})")
+                    report["fix"].append(text)
+            except Exception:
+                pass
+    if report["missing"] or report["wrong"]:
+        parts = []
+        if report["missing"]:
+            parts.append("missing " + ", ".join(report["missing"]))
+        if report["wrong"]:
+            parts.append("wrong version: " + ", ".join(report["wrong"]))
+        report["reason"] = "Python packages incomplete: " + "; ".join(parts)
+        return report
+    # Installed is not the same as working: a mismatched PyTorch/torchaudio or a broken wheel fails on import
+    names = list(QWEN_CORE_IMPORTS) + [imp for dist, imp in QWEN_IMPORT_NAMES.items() if dist in {d[0].lower() for d in declared}]
+    for name in names:
+        try:
+            __import__(name)
+        except BaseException as e:  # DLL problems raise OSError, not ImportError
+            if isinstance(e, KeyboardInterrupt):
+                raise
+            first = (str(e).strip().splitlines() or [type(e).__name__])[0][:160]
+            report["broken"].append(f"{name}: {first}")
+            report["fix"].append(name.replace("_", "-") if name != "qwen_tts" else "qwen-tts")
+    if report["broken"]:
+        report["reason"] = "Python packages fail to load: " + "; ".join(report["broken"])
+        return report
+    import torch
+    report["torch"] = getattr(torch, "__version__", "?")
+    if torch.cuda.is_available():
+        report["device"] = "cuda"
+    elif getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+        report["device"] = "mps"
+    else:
+        report["device"] = "cpu"
+    report["expected"] = qwen_expected_accelerator()
+    report["device_problem"] = qwen_accelerator_problem(report["device"], report["expected"], report["torch"])
+    if report["device_problem"]:
+        report["reason"] = report["device_problem"]
+        return report
+    if report["device"] == "cpu":
+        report["note"] = "No supported GPU found: Qwen3-TTS will run on the CPU, which is slow."
+    report["ready"] = True
+    return report
+
+
+def qwen_preflight() -> None:
+    """Raises, once per worker, when the environment is not fit to run Qwen3-TTS."""
+    if "env_problem" not in _qwen_state:
+        try:
+            report = qwen_environment_report()
+            _qwen_state["env_problem"] = "" if report["ready"] else report["reason"]
+        except Exception as e:  # never block speech because the check itself broke
+            sys.stderr.write(f"[Qwen3-TTS] Could not verify the environment: {e}\n")
+            _qwen_state["env_problem"] = ""
+        if _qwen_state["env_problem"]:
+            sys.stderr.write(f"[Qwen3-TTS] Not starting: {_qwen_state['env_problem']}\n")
+    if _qwen_state["env_problem"]:
+        raise RuntimeError(_qwen_state["env_problem"])
+
+
+def check_qwen(mode: str, size: str, part: str = "all"):
+    """Offline. Prints {"ready": bool, "reason": str, ...}: part "env" is the Python packages and
+    the GPU, "model" is the files of this mode and size, "all" is both."""
+    mode = mode if mode in ("custom", "clone", "design") else "custom"
+    size = "1.7B" if mode == "design" or size == "1.7B" else "0.6B"
+    result = {"ready": True, "reason": "", "mode": mode, "size": size}
+    if part in ("env", "all"):
+        report = qwen_environment_report()
+        result.update(report)
+        result["mode"], result["size"] = mode, size
+    if result["ready"] and part in ("model", "all"):
+        path, reason = qwen_resolve(QWEN_TTS_REPOS[(mode, size)])
+        result["ready"] = not reason
+        result["reason"] = reason
+        result["path"] = path
+    print(json.dumps(result), flush=True)
+
+
+def snapshot_without_symlinks(repo: str, folder: str) -> str:
+    """Downloads a model as plain files. Works on any disk, including exFAT and FAT32."""
+    import huggingface_hub
+    from huggingface_hub import snapshot_download
+    os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+    kwargs = {"repo_id": repo, "local_dir": folder}
+    try:
+        major, minor = (int(x) for x in huggingface_hub.__version__.split(".")[:2])
+    except Exception:
+        major, minor = 1, 0
+    if (major, minor) < (0, 23):
+        # Before 0.23 a local folder still linked its big files to a cache unless told not to
+        kwargs["local_dir_use_symlinks"] = False
+    path = snapshot_download(**kwargs)
+    materialize_symlinks(folder)
+    return path
+
+
+def download_plain(repo: str, folder: str) -> dict:
+    """snapshot_without_symlinks plus the record of every file; raises when anything is missing."""
+    snapshot_without_symlinks(repo, folder)
+    listing = qwen_listing(folder)
+    with open(os.path.join(folder, QWEN_MANIFEST), "w", encoding="utf-8") as f:
+        json.dump({"repo": repo, "files": listing}, f)
+    problem = qwen_local_problem(folder)
+    if problem:
+        raise RuntimeError(f"The download of {repo} is incomplete: {problem}")
+    return listing
+
+
+# faster-whisper's own downloads use the same link-based cache: the sizes it names are fetched
+# here instead, as plain files
+WHISPER_REPOS = {n: f"Systran/faster-whisper-{n}" for n in ("tiny", "base", "small", "medium", "large-v1", "large-v2", "large-v3")}
+
+
+def whisper_source(model_name: str) -> str:
+    """What to give WhisperModel: a folder of plain files when there is one (or it can be made),
+    else the model name, which leaves everything to faster-whisper as before."""
+    repo = WHISPER_REPOS.get(model_name or "")
+    if not repo:
+        return model_name
+    mac_root = os.environ.get("CAPRI_WHISPER_DIR") if sys.platform == "darwin" else ""
+    root = mac_root or hf_hub_cache()
+    folder = os.path.join(root, "models--" + repo.replace("/", "--"), QWEN_LOCAL_DIRNAME)
+    if not qwen_local_problem(folder):
+        return folder
+    try:
+        # A copy in the cache's own layout that already works is used as it is, not downloaded again
+        from huggingface_hub import snapshot_download
+        snap = snapshot_download(repo, local_files_only=True, **({"cache_dir": mac_root} if mac_root else {}))
+        if not qwen_snapshot_problem(snap):
+            return snap
+    except Exception:
+        pass
+    # On a Mac the download is a button in the settings, never in the middle of a sentence
+    if os.environ.get("CAPRI_ALLOW_MODEL_DOWNLOAD") != "1" and (sys.platform == "darwin" or os.environ.get("HF_HUB_OFFLINE") == "1"):
+        return model_name
+    try:
+        sys.stderr.write(f"[STT] Downloading {repo} as plain files into {folder}\n")
+        download_plain(repo, folder)
+        return folder
+    except Exception as e:
+        sys.stderr.write(f"[STT] Plain download failed ({e}); using the normal download\n")
+        return model_name
+
+
+def materialize_symlinks(folder: str) -> int:
+    """Replaces any link in the folder with a copy of what it points to. Returns how many."""
+    import shutil
+    count = 0
+    for root, dirs, files in os.walk(folder):
+        for name in files:
+            full = os.path.join(root, name)
+            if os.path.islink(full):
+                target = os.path.realpath(full)
+                os.remove(full)
+                shutil.copy2(target, full)
+                count += 1
+    return count
+
+
+def remove_legacy_cache(repo: str) -> None:
+    """After a good symlink-free download, the unusable leftovers of an older, half-done one go."""
+    import shutil
+    repo_dir = qwen_repo_dir(repo)
+    for name in ("blobs", "snapshots", "refs", ".no_exist"):
+        shutil.rmtree(os.path.join(repo_dir, name), ignore_errors=True)
 
 
 def prepare_qwen(mode: str, size: str):
-    from huggingface_hub import snapshot_download
-    import qwen_tts  # noqa: F401
-    import soundfile  # noqa: F401
-
     mode = mode if mode in ("custom", "clone", "design") else "custom"
     size = "1.7B" if mode == "design" or size == "1.7B" else "0.6B"
     repo = QWEN_TTS_REPOS[(mode, size)]
+    # Fail now, with the names, instead of after a multi-gigabyte download
+    report = qwen_environment_report()
+    if not report["ready"]:
+        raise RuntimeError(report["reason"])
+    if report["note"]:
+        print(report["note"], flush=True)
+    print(f"PyTorch {report['torch']} on {report['device']}", flush=True)
+    existing, _reason = qwen_resolve(repo)
+    if existing:
+        print(f"The model is already on disk: {existing}", flush=True)
+        print(json.dumps({"ready": True, "mode": mode, "size": size, "path": existing}), flush=True)
+        return
     # Left behind if the download stops half way, so the app knows the folder is not usable yet
     repo_dir = qwen_repo_dir(repo)
     os.makedirs(repo_dir, exist_ok=True)
     pending = os.path.join(repo_dir, QWEN_PENDING_MARK)
     with open(pending, "w", encoding="utf-8") as f:
         f.write("downloading")
-    path = snapshot_download(repo)
-    problem = qwen_snapshot_problem(path)
-    if problem:
-        raise RuntimeError(f"The Qwen3-TTS download is incomplete: {problem}")
+    folder = qwen_local_dir(repo)
+    print(f"Downloading {repo} as plain files (no symbolic links) into {folder}", flush=True)
+    listing = download_plain(repo, folder)
+    remove_legacy_cache(repo)
     os.remove(pending)
-    print(json.dumps({"ready": True, "mode": mode, "size": size, "path": path}), flush=True)
+    print(json.dumps({"ready": True, "mode": mode, "size": size, "path": folder, "files": len(listing)}), flush=True)
 
 
 def main():
@@ -1300,6 +1654,7 @@ def main():
     check_parser = subparsers.add_parser("check-qwen")
     check_parser.add_argument("--size", default="0.6B", choices=["0.6B", "1.7B"])
     check_parser.add_argument("--mode", default="custom", choices=["custom", "clone", "design"])
+    check_parser.add_argument("--part", default="all", choices=["env", "model", "all"])
 
     args = parser.parse_args()
 
@@ -1316,7 +1671,7 @@ def main():
     elif args.command == "prepare-qwen":
         prepare_qwen(args.mode, args.size)
     elif args.command == "check-qwen":
-        check_qwen(args.mode, args.size)
+        check_qwen(args.mode, args.size, args.part)
     elif args.command == "stt-worker":
         run_stt_worker(getattr(args, 'model', None))
     else:

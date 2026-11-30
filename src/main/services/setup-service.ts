@@ -9,23 +9,26 @@ import { recommendedLocalModel } from '../../shared/platform-policy'
  */
 
 import { getStorageRoot, ollamaModelsDir, programDirs, setStorageRoot, storageDir } from './storage-location'
-import { copyTree, isInside, MovePlan, planMove, samePath } from './storage-move'
+import { copyTree, dirSize, isInside, MovePlan, planMove, samePath } from './storage-move'
 import { app, dialog } from 'electron'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { spawn, execFile } from 'child_process'
-import { huggingFaceHome, speechModelsDir, voiceDataDir, localFfmpegPath, pythonEnvDir, scriptPath, toolsDir, venvPython } from './app-paths'
+import { huggingFaceEnv, huggingFaceHome, speechModelsDir, voiceDataDir, localFfmpegPath, pythonEnvDir, scriptPath, toolsDir, venvPython } from './app-paths'
 import { findOnPath, isMac, isWindows, killProcesses, linuxInstallCommand, linuxPackageManager } from './platform'
 import { ollamaService } from './ollama-service'
 import { voiceService } from './voice-service'
 import { createHash } from 'crypto'
-import { effectiveQwenSize, normalizeQwenConfig, qwenDownloadSize, type QwenTtsConfig } from '../../shared/qwen-tts'
+import { effectiveQwenSize, normalizeQwenConfig, qwenDownloadBytes, qwenDownloadSize, qwenModelFolder, type QwenTtsConfig } from '../../shared/qwen-tts'
 import { consciousnessService } from './consciousness-service'
 import { isCloudMode } from './llm-gateway'
 import { windowManager } from '../windows/window-manager'
 import { localizeLine } from '../../shared/lines'
 import { getUserName } from './user-profile'
+import { createSetupLogMirror } from './setup-log-mirror'
+import { canCreateSymlink, freeBytesAt, venvArgsFor } from './fs-capabilities'
+import { materializeLinks, parseTarLinks } from './archive-links'
 
 export type SetupStep = 'python' | 'ffmpeg' | 'ollama' | 'model' | 'persona' | 'whisper' | 'vision' | 'qwen3tts'
 
@@ -64,6 +67,38 @@ const LINUX_OLLAMA_SCRIPT = 'curl -fsSL https://ollama.com/install.sh | sh'
 const LINUX_FFMPEG_URL = `https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux${process.arch === 'arm64' ? 'arm64' : '64'}-gpl.tar.xz`
 
 type Logger = (step: SetupStep | 'storage', line: string) => void
+
+/** What `capri_voice.py check-qwen --part env` found out about the Python side of Qwen3-TTS */
+interface QwenEnvReport {
+  ready: boolean
+  reason: string
+  /** Distribution names that are not installed, wrong versions, and imports that fail */
+  missing: string[]
+  wrong: string[]
+  broken: string[]
+  /** pip requirements that would repair it */
+  fix: string[]
+  device: string
+  torch: string
+  note: string
+}
+
+/**
+ * Every setup line also goes to the main process console: the terminal of a dev run prints it and
+ * the bug report copies it. The window that started the step still gets every line through `log`.
+ */
+const mirrorToConsole = createSetupLogMirror((level, text) => console[level](text))
+
+function withConsoleMirror(log: Logger): Logger {
+  return (step, line) => {
+    try {
+      mirrorToConsole(step, line)
+    } catch {
+      // Logging never breaks a setup step
+    }
+    log(step, line)
+  }
+}
 
 /**
  * Windows answers "access denied" (Node: spawn EPERM) or "in use" (EBUSY) while an antivirus is still
@@ -127,7 +162,9 @@ export class SetupService {
   private static instance: SetupService
   private busy = false
   /** Whether qwen_tts imports in the voice environment: slow to ask, so the answer is kept for a moment */
-  private qwenPackages: { ok: boolean; at: number } | null = null
+  private qwenPackages: { ok: boolean; reason: string; at: number } | null = null
+  /** The last "not ready" reason that was logged, so asking again does not repeat it */
+  private lastQwenReason = ''
 
   public static getInstance(): SetupService {
     if (!SetupService.instance) SetupService.instance = new SetupService()
@@ -262,7 +299,8 @@ export class SetupService {
    * Takes what's already installed to a new location. Nothing old is deleted until the copies are
    * complete and the location has changed: if a copy fails, she stays exactly as she was.
    */
-  public async moveStorage(root: string | null, log: Logger): Promise<boolean> {
+  public async moveStorage(root: string | null, windowLog: Logger): Promise<boolean> {
+    const log = withConsoleMirror(windowLog)
     if (this.busy) {
       log('storage', 'Another setup step is still running...')
       return false
@@ -609,7 +647,16 @@ export class SetupService {
         const dest = path.join(toolsDir(), 'ollama')
         log('ollama', `Extracting to ${dest}`)
         fs.mkdirSync(dest, { recursive: true })
+        // exFAT and FAT32 cannot hold the archive's symbolic links: tar skips them with an error,
+        // so they are listed first and replaced by copies once everything else is unpacked
+        const linksWork = canCreateSymlink(dest)
+        const links = linksWork ? [] : parseTarLinks((await quick('tar', ['--zstd', '-tvf', archive], 60000)).out)
+        if (!linksWork) log('ollama', `This disk has no symbolic links: ${links.length} of them become real copies.`)
         await run('tar', ['--zstd', '-xf', archive, '-C', dest, '--no-same-owner'], (l) => log('ollama', l))
+        if (links.length) {
+          const missing = materializeLinks(dest, links)
+          if (missing.length) log('ollama', `error: ${missing.length} library link(s) could not be replaced, for example ${missing[0].link}`)
+        }
         fs.rmSync(archive, { force: true })
       }
     }
@@ -622,74 +669,84 @@ export class SetupService {
     await run('pkexec', ['sh', '-c', LINUX_OLLAMA_SCRIPT], (l) => log('ollama', l))
   }
 
-  public async run(step: SetupStep, log: Logger, options: { qwen?: Partial<QwenTtsConfig> } = {}): Promise<boolean> {
+  public async run(step: SetupStep, windowLog: Logger, options: { qwen?: Partial<QwenTtsConfig> } = {}): Promise<boolean> {
+    const log = withConsoleMirror(windowLog)
     if (this.busy) {
       log(step, 'Another setup step is still running...')
       return false
     }
     this.busy = true
+    const startedAt = Date.now()
+    log(step, `Started${options.qwen ? ` (${JSON.stringify(options.qwen)})` : ''} on ${process.platform}/${process.arch}`)
     try {
-      switch (step) {
-        case 'whisper': {
-          if (!isMac) return false
-          if (!(await this.voiceEnvReady())) {log(step, 'Install the Python voice environment first.'); return false}
-          log(step, 'Downloading the selected speech model (base about 150 MB; small about 500 MB). Future recognition runs offline on CPU.')
-          const ok = (await run(venvPython(), [scriptPath('capri_voice.py'), 'prepare-whisper'], l => log(step, l), {env: {...process.env, CAPRI_VOICE_DIR: voiceDataDir(), CAPRI_WHISPER_DIR: speechModelsDir()}})) === 0
-          if(ok) voiceService.restartWorker()
-          return ok
-        }
-        case 'qwen3tts':
-          return await this.installQwenTts(log, options.qwen)
-        case 'python': {
-          const ok = await this.installVoiceEnv(log)
-          // It may have started before Whisper was here, and it wouldn't notice on its own
-          if (ok) voiceService.restartWorker()
-          return ok
-        }
-        case 'ffmpeg':
-          if (isMac) {
-            if (!(await this.hasFfmpeg())) log(step, 'Install FFmpeg yourself: brew install ffmpeg. Then refresh setup.')
-            return this.hasFfmpeg()
-          }
-          if (!isWindows) {
-            if (!(await this.hasFfmpeg())) await this.installFfmpegLinux(log)
-            return this.hasFfmpeg()
-          }
-          // winget always puts it on the system disk; the direct download goes to the chosen folder
-          if (!storageDir('tools')) await this.winget('Gyan.FFmpeg', 'ffmpeg', log)
-          if (!(await this.hasFfmpeg())) await this.installFfmpegDirect(log)
-          return this.hasFfmpeg()
-        case 'ollama': {
-          if (isMac) {
-            if (!ollamaService.findOllamaBinary()) { log(step, 'Install Ollama from https://ollama.com/download/mac, then run this step again.'); return false }
-            return (await ollamaService.ensureRunning()).running
-          }
-          if (!isWindows) {
-            if (!ollamaService.findOllamaBinary()) await this.installOllamaLinux(log)
-          } else {
-            if (!ollamaService.findOllamaBinary()) await this.winget('Ollama.Ollama', 'ollama', log)
-            if (!ollamaService.findOllamaBinary()) await this.installOllamaDirect(log)
-          }
-          await this.pointOllamaAtStorage()
-          const st = await ollamaService.ensureRunning()
-          return st.running
-        }
-        case 'model':
-          await this.pointOllamaAtStorage()
-          return await this.pullModel(DEFAULT_MODEL, log)
-        case 'persona':
-          return await this.createPersona(log)
-        case 'vision':
-          await this.pointOllamaAtStorage()
-          return await this.pullModel(DEFAULT_VISION_MODEL, log, 'vision')
-      }
+      const ok = await this.runStep(step, log, options)
+      log(step, `${ok ? 'Finished' : 'FAILED'} after ${Math.round((Date.now() - startedAt) / 1000)}s`)
+      return ok
     } catch (err: any) {
-      log(step, `error: ${err?.message || err}`)
+      log(step, `error: ${err?.stack || err?.message || err}`)
+      log(step, `FAILED after ${Math.round((Date.now() - startedAt) / 1000)}s`)
       return false
     } finally {
       this.busy = false
       // Packages may have come or gone: ask again next time
       this.qwenPackages = null
+    }
+  }
+
+  private async runStep(step: SetupStep, log: Logger, options: { qwen?: Partial<QwenTtsConfig> }): Promise<boolean> {
+    switch (step) {
+      case 'whisper': {
+        if (!isMac) return false
+        if (!(await this.voiceEnvReady())) {log(step, 'Install the Python voice environment first.'); return false}
+        log(step, 'Downloading the selected speech model (base about 150 MB; small about 500 MB). Future recognition runs offline on CPU.')
+        const ok = (await run(venvPython(), [scriptPath('capri_voice.py'), 'prepare-whisper'], l => log(step, l), {env: {...process.env, ...huggingFaceEnv(), CAPRI_VOICE_DIR: voiceDataDir(), CAPRI_WHISPER_DIR: speechModelsDir(), CAPRI_ALLOW_MODEL_DOWNLOAD: '1'}})) === 0
+        if(ok) voiceService.restartWorker()
+        return ok
+      }
+      case 'qwen3tts':
+        return await this.installQwenTts(log, options.qwen)
+      case 'python': {
+        const ok = await this.installVoiceEnv(log)
+        // It may have started before Whisper was here, and it wouldn't notice on its own
+        if (ok) voiceService.restartWorker()
+        return ok
+      }
+      case 'ffmpeg':
+        if (isMac) {
+          if (!(await this.hasFfmpeg())) log(step, 'Install FFmpeg yourself: brew install ffmpeg. Then refresh setup.')
+          return this.hasFfmpeg()
+        }
+        if (!isWindows) {
+          if (!(await this.hasFfmpeg())) await this.installFfmpegLinux(log)
+          return this.hasFfmpeg()
+        }
+        // winget always puts it on the system disk; the direct download goes to the chosen folder
+        if (!storageDir('tools')) await this.winget('Gyan.FFmpeg', 'ffmpeg', log)
+        if (!(await this.hasFfmpeg())) await this.installFfmpegDirect(log)
+        return this.hasFfmpeg()
+      case 'ollama': {
+        if (isMac) {
+          if (!ollamaService.findOllamaBinary()) { log(step, 'Install Ollama from https://ollama.com/download/mac, then run this step again.'); return false }
+          return (await ollamaService.ensureRunning()).running
+        }
+        if (!isWindows) {
+          if (!ollamaService.findOllamaBinary()) await this.installOllamaLinux(log)
+        } else {
+          if (!ollamaService.findOllamaBinary()) await this.winget('Ollama.Ollama', 'ollama', log)
+          if (!ollamaService.findOllamaBinary()) await this.installOllamaDirect(log)
+        }
+        await this.pointOllamaAtStorage()
+        const st = await ollamaService.ensureRunning()
+        return st.running
+      }
+      case 'model':
+        await this.pointOllamaAtStorage()
+        return await this.pullModel(DEFAULT_MODEL, log)
+      case 'persona':
+        return await this.createPersona(log)
+      case 'vision':
+        await this.pointOllamaAtStorage()
+        return await this.pullModel(DEFAULT_VISION_MODEL, log, 'vision')
     }
   }
 
@@ -700,27 +757,70 @@ export class SetupService {
    */
   public async qwenStatus(requested?: Partial<QwenTtsConfig>): Promise<{ ready: boolean; reason: string }> {
     const py = venvPython()
-    if (!fs.existsSync(py)) return { ready: false, reason: 'voice environment missing' }
-    if (!this.qwenPackages || Date.now() - this.qwenPackages.at > 30_000) {
-      const imported = await quick(py, ['-c', 'import qwen_tts, soundfile'], 120000)
-      this.qwenPackages = { ok: imported.ok, at: Date.now() }
-    }
-    if (!this.qwenPackages.ok) return { ready: false, reason: 'qwen-tts is not installed' }
-    const qwen = normalizeQwenConfig(requested ?? voiceService.getConfig()?.qwen3_tts)
+    if (!fs.existsSync(py)) return this.qwenAnswer(false, 'voice environment missing')
     const hf = huggingFaceHome()
-    const res = await quick(
-      py,
-      [scriptPath('capri_voice.py'), 'check-qwen', '--mode', qwen.mode, '--size', effectiveQwenSize(qwen)],
-      60000,
-      { ...process.env, PYTHONUTF8: '1', ...(hf ? { HF_HOME: hf } : {}) }
-    )
-    const line = res.out.split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{'))
-    try {
-      const parsed = JSON.parse(line || '')
-      return { ready: !!parsed.ready, reason: String(parsed.reason || '') }
-    } catch {
-      return { ready: false, reason: 'could not check the model' }
+    // Packages and GPU: slow to ask, so the answer is kept for a moment
+    if (!this.qwenPackages || Date.now() - this.qwenPackages.at > 30_000) {
+      const report = await this.checkQwenEnvironment(py, this.qwenPythonEnv(hf))
+      this.qwenPackages = { ok: report.ready, reason: report.reason, at: Date.now() }
     }
+    if (!this.qwenPackages.ok) return this.qwenAnswer(false, this.qwenPackages.reason)
+    const qwen = normalizeQwenConfig(requested ?? voiceService.getConfig()?.qwen3_tts)
+    const model = await this.checkQwenModel(py, qwen, hf)
+    return this.qwenAnswer(model.ready, model.reason)
+  }
+
+  /** Says why Qwen is not ready in the log, once, so a bug report shows what the window showed */
+  private qwenAnswer(ready: boolean, reason: string): { ready: boolean; reason: string } {
+    if (!ready && reason !== this.lastQwenReason) console.warn(`[Setup] Qwen3-TTS is not ready: ${reason}`)
+    this.lastQwenReason = ready ? '' : reason
+    return { ready, reason }
+  }
+
+  private qwenPythonEnv(_hf?: string | null, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+    return { ...process.env, PYTHONUTF8: '1', ...huggingFaceEnv(), ...extra }
+  }
+
+  /** The JSON line a capri_voice.py check prints last, or null */
+  private lastJson(out: string): any | null {
+    const line = out.split(/\r?\n/).reverse().find((l) => l.trim().startsWith('{'))
+    try {
+      return JSON.parse(line || '')
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Are all the Python packages Qwen3-TTS needs installed and loading, and does PyTorch use the GPU
+   * this PC has? Installed alone is not enough: without the right packages it still starts, then
+   * crawls or fails in odd ways.
+   */
+  private async checkQwenEnvironment(py: string, env: NodeJS.ProcessEnv): Promise<QwenEnvReport> {
+    const res = await quick(py, [scriptPath('capri_voice.py'), 'check-qwen', '--part', 'env'], 180000, env)
+    const parsed = this.lastJson(res.out)
+    if (!parsed) {
+      const detail = res.out.split(/\r?\n/).filter(Boolean).slice(-3).join(' | ').slice(0, 300)
+      return { ready: false, reason: `could not check the Python packages${detail ? `: ${detail}` : ''}`, missing: [], wrong: [], broken: [], fix: [], device: '', torch: '', note: '' }
+    }
+    return {
+      ready: !!parsed.ready,
+      reason: String(parsed.reason || ''),
+      missing: Array.isArray(parsed.missing) ? parsed.missing.map(String) : [],
+      wrong: Array.isArray(parsed.wrong) ? parsed.wrong.map(String) : [],
+      broken: Array.isArray(parsed.broken) ? parsed.broken.map(String) : [],
+      fix: Array.isArray(parsed.fix) ? parsed.fix.map(String) : [],
+      device: String(parsed.device || ''),
+      torch: String(parsed.torch || ''),
+      note: String(parsed.note || '')
+    }
+  }
+
+  /** Is the model of this mode and size completely on disk? */
+  private async checkQwenModel(py: string, qwen: QwenTtsConfig, hf: string | null | undefined): Promise<{ ready: boolean; reason: string }> {
+    const res = await quick(py, [scriptPath('capri_voice.py'), 'check-qwen', '--part', 'model', '--mode', qwen.mode, '--size', effectiveQwenSize(qwen)], 60000, this.qwenPythonEnv(hf))
+    const parsed = this.lastJson(res.out)
+    return parsed ? { ready: !!parsed.ready, reason: String(parsed.reason || '') } : { ready: false, reason: 'could not check the model' }
   }
 
   /** The version pip has installed for a package in the voice environment, or null */
@@ -739,8 +839,15 @@ export class SetupService {
       return false
     }
     const envPython = venvPython()
+    const hf = huggingFaceHome()
     const pipCache = storageDir('pip-cache')
     const pipEnv: NodeJS.ProcessEnv = { ...process.env, ...(pipCache ? { PIP_CACHE_DIR: pipCache } : {}) }
+
+    // What a bug report needs to know about where this runs
+    const free = freeBytesAt(hf)
+    log(step, `Voice environment: ${envPython}`)
+    log(step, `Model folder: ${path.join(hf, 'hub')} (${free === null ? 'free space unknown' : `${(free / 1024 ** 3).toFixed(1)} GB free`}; symbolic links ${canCreateSymlink(hf) ? 'work there' : 'do not work there (exFAT or FAT32?), so the model is stored as plain files'})`)
+
     const nvidia = !isMac && (await quick('nvidia-smi', ['-L'], 5000)).ok
     const cudaIndex = nvidia ? ['--index-url', 'https://download.pytorch.org/whl/cu128'] : []
     const torchReady = (await quick(envPython, ['-c', nvidia ? 'import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)' : 'import torch'], 60000)).ok
@@ -759,38 +866,69 @@ export class SetupService {
       if (!matched && (await pipInstall(['torch', 'torchaudio'], ['--upgrade', ...cudaIndex])) !== 0) return false
     }
 
-    // qwen-tts asks for an unpinned torchaudio: without this, pip may replace the CUDA torch with a newer CPU one
-    const pinned = await this.installedVersion(envPython, 'torch', 'torchaudio')
-    if (!pinned) {
-      log(step, 'Could not read the installed PyTorch versions, so qwen-tts was not installed.')
+    // Is everything Qwen3-TTS needs there, and does it load? What is already fine is left alone:
+    // a retry after a failed model download should not reinstall (and upgrade) every package again
+    const checkEnv = this.qwenPythonEnv(hf)
+    let report = await this.checkQwenEnvironment(envPython, checkEnv)
+    if (report.missing.length || report.wrong.length || report.broken.length) {
+      log(step, `The Python packages need work: ${report.reason}`)
+      // qwen-tts asks for an unpinned torchaudio: without this, pip may replace the CUDA torch with a newer CPU one
+      const pinned = await this.installedVersion(envPython, 'torch', 'torchaudio')
+      if (!pinned) {
+        log(step, 'Could not read the installed PyTorch versions, so qwen-tts was not installed.')
+        return false
+      }
+      const constraints = path.join(storageDir('downloads') || os.tmpdir(), 'capri-qwen-constraints.txt')
+      try {
+        fs.mkdirSync(path.dirname(constraints), { recursive: true })
+        fs.writeFileSync(constraints, `torch==${pinned[0]}\ntorchaudio==${pinned[1]}\n`, 'utf-8')
+      } catch (err: any) {
+        log(step, `error: could not write ${constraints}: ${err?.message || err}`)
+        return false
+      }
+      log(step, 'Installing qwen-tts and what it needs...')
+      const repair = report.fix.filter((requirement) => !/^(torch|torchaudio)\b/i.test(requirement))
+      if ((await pipInstall([...new Set(['qwen-tts', 'soundfile', ...repair])], ['-U', '-c', constraints])) !== 0) return false
+      this.qwenPackages = null
+      report = await this.checkQwenEnvironment(envPython, checkEnv)
+    } else {
+      log(step, 'The Python packages are already complete.')
+    }
+    // Not "good enough": without the packages or the GPU it would start anyway, then crawl or fail
+    if (!report.ready) {
+      log(step, `error: Qwen3-TTS cannot run on this setup yet: ${report.reason}`)
       return false
     }
-    const constraints = path.join(storageDir('downloads') || os.tmpdir(), 'capri-qwen-constraints.txt')
-    try {
-      fs.mkdirSync(path.dirname(constraints), { recursive: true })
-      fs.writeFileSync(constraints, `torch==${pinned[0]}\ntorchaudio==${pinned[1]}\n`, 'utf-8')
-    } catch (err: any) {
-      log(step, `error: could not write ${constraints}: ${err?.message || err}`)
-      return false
-    }
-    log(step, 'Installing qwen-tts...')
-    if ((await pipInstall(['qwen-tts', 'soundfile'], ['-U', '-c', constraints])) !== 0) return false
-    if (nvidia && !(await quick(envPython, ['-c', 'import torch,sys; sys.exit(0 if torch.cuda.is_available() else 1)'], 60000)).ok) {
-      log(step, 'The CUDA build of PyTorch is not working after installing qwen-tts, so Qwen would run on the CPU. Run this step again after restarting Capri.')
-      return false
-    }
+    log(step, `PyTorch ${report.torch} runs it on ${report.device}.${report.note ? ` ${report.note}` : ''}`)
 
     // What was chosen in the panel, saved or not: nothing is activated from here
     const qwen = normalizeQwenConfig(requested ?? voiceService.getConfig()?.qwen3_tts)
     const size = effectiveQwenSize(qwen)
+    const already = await this.checkQwenModel(envPython, qwen, hf)
+    if (!already.ready) {
+      // A full disk otherwise shows up as an error halfway through gigabytes of download
+      const left = free === null ? null : (freeBytesAt(hf) ?? free) + (await dirSize(path.join(hf, 'hub', `models--Qwen--${qwenModelFolder(qwen)}`)))
+      const need = qwenDownloadBytes(qwen) * 1.1
+      if (left !== null && left < need) {
+        log(step, `error: not enough free space for the model: it needs about ${(need / 1024 ** 3).toFixed(1)} GB and ${(left / 1024 ** 3).toFixed(1)} GB are free on that disk. Free some space or choose another location for the requirements.`)
+        return false
+      }
+    }
     log(step, `Downloading the Qwen3-TTS ${size} ${qwen.mode} model (about ${qwenDownloadSize(qwen)})...`)
-    const hf = huggingFaceHome()
-    const ok =
+    const downloaded =
       (await run(envPython, [scriptPath('capri_voice.py'), 'prepare-qwen', '--mode', qwen.mode, '--size', size], (l) => log(step, l), {
-        env: { ...process.env, PYTHONUTF8: '1', CAPRI_ALLOW_MODEL_DOWNLOAD: '1', ...(hf ? { HF_HOME: hf } : {}) }
+        env: this.qwenPythonEnv(hf, { CAPRI_ALLOW_MODEL_DOWNLOAD: '1', HF_HUB_DISABLE_SYMLINKS_WARNING: '1' })
       })) === 0
-    if (ok) voiceService.stopTtsWorker()
-    return ok
+    if (!downloaded) return false
+    // The download said it finished: ask the same offline check the app will use when it speaks
+    const model = await this.checkQwenModel(envPython, qwen, hf)
+    if (!model.ready) {
+      log(step, `error: the model was downloaded but cannot be used: ${model.reason}`)
+      return false
+    }
+    log(step, 'The model is complete on disk and ready for offline use.')
+    voiceService.stopTtsWorker()
+    return true
   }
 
   private async installVoiceEnv(log: Logger, mayAskForPassword = true): Promise<boolean> {
@@ -819,15 +957,25 @@ export class SetupService {
     const envPython = venvPython()
     // Debian and Ubuntu leave a half-built environment with no pip when python3-venv is missing
     const envUsable = async () => fs.existsSync(envPython) && (isWindows || (await quick(envPython, ['-m', 'pip', '--version'], 20000)).ok)
-    const createEnv = async () => {
+    // exFAT and FAT32 disks have no symbolic links, and venv makes some: there it builds with copies
+    let usedCopies = false
+    const createEnv = async (forceCopies = false) => {
       log('python', `Creating the voice environment in ${envDir}`)
       if (!isWindows) fs.rmSync(envDir, { recursive: true, force: true })
+      const layout = forceCopies ? venvArgsFor(envDir, process.platform, false) : venvArgsFor(envDir)
+      usedCopies = !layout.symlinks
+      if (usedCopies && !isWindows) log('python', 'This disk has no symbolic links (exFAT or FAT32?): the environment is built with real copies.')
+      for (const dir of layout.precreate) fs.mkdirSync(dir, { recursive: true })
       const [cmd, ...pre] = /^py -3\.\d+$/.test(sys as string) ? (sys as string).split(' ') : [sys as string]
-      const code = await run(cmd, [...pre, '-m', 'venv', envDir], (l) => log('python', l))
+      const code = await run(cmd, [...pre, '-m', 'venv', ...layout.args, envDir], (l) => log('python', l))
       return code === 0 && (await envUsable())
     }
     if (!(await envUsable())) {
       let created = await createEnv()
+      if (!created && !isWindows && !usedCopies) {
+        log('python', 'Trying again with real copies instead of symbolic links...')
+        created = await createEnv(true)
+      }
       if (!created && !isWindows && !isMac && mayAskForPassword) {
         log('python', 'This Python has no venv module, installing it...')
         if (await this.installLinuxPackages('python', 'python', log)) created = await createEnv()

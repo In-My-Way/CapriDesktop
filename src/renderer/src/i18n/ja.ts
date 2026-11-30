@@ -560,6 +560,7 @@ export const ja: Messages = {
   vs_qwenInstallHelp: 'PyTorchと選択したモデル（約{size}）をダウンロードします。初回のみ必要です。',
   vs_qwenInstalled: 'インストール完了。保存を押すと使えます。',
   vs_qwenInstallFail: 'インストールに失敗しました。上のログを確認してください。',
+  vs_qwenIncomplete: '修復が必要です：{reason}。もう一度インストールすると直ります。',
   parts_qwen3tts: '音声モデル（Qwen3-TTS）',
   gpu_title: 'GPUメモリの見積もり',
   gpu_help: 'モデルサイズから計算しており、何も実行していません。実際の使用量は数百MB前後ずれます。',

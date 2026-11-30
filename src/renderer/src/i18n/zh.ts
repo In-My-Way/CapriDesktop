@@ -560,6 +560,7 @@ export const zh: Messages = {
   vs_qwenInstallHelp: '下载 PyTorch 和所选模型（约{size}）。只需一次。',
   vs_qwenInstalled: '已安装。点击保存即可使用。',
   vs_qwenInstallFail: '安装失败。请查看上方日志。',
+  vs_qwenIncomplete: '需要修复：{reason}。重新安装即可解决。',
   parts_qwen3tts: '语音模型（Qwen3-TTS）',
   gpu_title: 'GPU显存估算',
   gpu_help: '根据模型大小计算，不运行任何东西。实际使用量会有几百MB的偏差。',

@@ -560,6 +560,7 @@ export const ko: Messages = {
   vs_qwenInstallHelp: 'PyTorch와 선택한 모델(약 {size})을 다운로드합니다. 한 번만 필요합니다.',
   vs_qwenInstalled: '설치됨. 저장을 눌러 사용하세요.',
   vs_qwenInstallFail: '설치에 실패했습니다. 위의 로그를 확인하세요.',
+  vs_qwenIncomplete: '복구가 필요해요: {reason}. 다시 설치하면 해결돼요.',
   parts_qwen3tts: '음성 모델 (Qwen3-TTS)',
   gpu_title: 'GPU 메모리 추정',
   gpu_help: '모델 크기로 계산했으며 아무것도 실행하지 않았습니다. 실제 사용량은 수백 MB 정도 다를 수 있습니다.',

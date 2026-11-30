@@ -558,6 +558,7 @@ export const en = {
   vs_qwenInstallHelp: 'Downloads PyTorch and the selected model (about {size}). Needed once.',
   vs_qwenInstalled: 'Installed. Press Save to use it.',
   vs_qwenInstallFail: 'Installation failed. Check the log lines above.',
+  vs_qwenIncomplete: 'Needs repair: {reason}. Installing again fixes it.',
   parts_qwen3tts: 'Voice model (Qwen3-TTS)',
   gpu_title: 'GPU memory estimate',
   gpu_help: 'Worked out from model sizes without running anything. Real use varies by a few hundred MB.',

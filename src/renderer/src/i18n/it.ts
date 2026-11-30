@@ -560,6 +560,7 @@ export const it: Messages = {
   vs_qwenInstallHelp: 'Scarica PyTorch e il modello scelto (circa {size}). Serve una volta sola.',
   vs_qwenInstalled: 'Installato. Premi Salva per usarlo.',
   vs_qwenInstallFail: 'Installazione non riuscita. Guarda le righe del registro sopra.',
+  vs_qwenIncomplete: 'Da riparare: {reason}. Reinstallare lo risolve.',
   parts_qwen3tts: 'Modello vocale (Qwen3-TTS)',
   gpu_title: 'Stima della memoria GPU',
   gpu_help: 'Calcolata dalle dimensioni dei modelli, senza eseguire nulla. L’uso reale varia di qualche centinaio di MB.',
