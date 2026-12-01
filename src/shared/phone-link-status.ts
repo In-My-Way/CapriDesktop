@@ -21,4 +21,6 @@ export interface PhoneLinkStatus {
   /** A pairing code being shown, with the QR that carries it */
   pairing: { code: string; expiresAt: number; qr: string } | null
   devices: PhoneLinkDevice[]
+  /** Where Capri lives now */
+  presence: 'pc' | 'phone'
 }

@@ -197,12 +197,16 @@ export const IPC_CHANNELS = {
   MINECRAFT_INSTALL_MOD: 'minecraft:installMod',
   /** Renderer -> main: her window listens for lines now (the patch notes wait for it) */
   COMPANION_READY: 'companion:ready',
+  /** Renderer -> main: her voice started or stopped (synthesis included), so others can wait for her to finish */
+  COMPANION_SPEAKING: 'companion:speaking',
   /** Capri Link: pairing Capri Mobile with this PC (Settings → Phone) */
   PHONE_LINK_GET: 'phoneLink:get',
   PHONE_LINK_ENABLE: 'phoneLink:enable',
   PHONE_LINK_PAIR: 'phoneLink:pair',
   PHONE_LINK_CANCEL: 'phoneLink:cancel',
   PHONE_LINK_UNPAIR: 'phoneLink:unpair',
+  /** Send Capri to the phone or bring her back to the PC */
+  PHONE_LINK_MOVE: 'phoneLink:move',
   /** Main -> renderer: the link's status changed (a phone paired, connected, left) */
   PHONE_LINK_STATUS: 'phoneLink:status',
   VOICE_TOGGLE_RECORDING: 'voice:toggle-recording',
@@ -308,7 +312,8 @@ export interface AgentEventPayload {
   success?: boolean
   error?: string
   timestamp?: number
-  source?: 'pet' | 'editor'
+  /** 'phone': asked from Capri Mobile while she lives there: done on the PC without her showing or talking here */
+  source?: 'pet' | 'editor' | 'phone'
 }
 
 export interface ScannerBounds {

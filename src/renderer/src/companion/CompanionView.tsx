@@ -85,6 +85,10 @@ export const CompanionView: React.FC = () => {
   const [isExecuting, setIsExecuting] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [isSynthesizingVoice, setIsSynthesizingVoice] = useState(false)
+  // The main process waits on this to leave only after she's done talking (a visit from the phone)
+  useEffect(() => {
+    window.api?.companion?.speaking?.(isSpeaking || isSynthesizingVoice)
+  }, [isSpeaking, isSynthesizingVoice])
   const isSynthesizingVoiceRef = useRef(false)
   useEffect(() => {
     isSynthesizingVoiceRef.current = isSynthesizingVoice
@@ -1355,7 +1359,7 @@ export const CompanionView: React.FC = () => {
       switch (event.type) {
         case 'session.started':
           // In Editor Mode, Capri remains quiet and does not hijack the pet HUD
-          if (event.source === 'editor' || isDeckOpenRef.current) break
+          if (event.source === 'editor' || event.source === 'phone' || isDeckOpenRef.current) break
           setIsExecuting(true)
           lastAssistantContentRef.current = ''
           if (!isEyeMode) {
@@ -1364,7 +1368,7 @@ export const CompanionView: React.FC = () => {
           break
 
         case 'assistant.delta':
-          if (event.source === 'editor' || isDeckOpenRef.current) break
+          if (event.source === 'editor' || event.source === 'phone' || isDeckOpenRef.current) break
           if (event.text) {
             const delta = event.text
             // A reply that changes her look is already being said part by part: saying it again at
@@ -1393,7 +1397,7 @@ export const CompanionView: React.FC = () => {
           break
 
         case 'tool.started':
-          if (event.source === 'editor' || isDeckOpenRef.current) break
+          if (event.source === 'editor' || event.source === 'phone' || isDeckOpenRef.current) break
           setEmotion('curious')
           if (event.toolName) {
             const toolName = event.toolName
@@ -1419,7 +1423,7 @@ export const CompanionView: React.FC = () => {
           break
 
         case 'tool.finished':
-          if (event.source === 'editor' || isDeckOpenRef.current) break
+          if (event.source === 'editor' || event.source === 'phone' || isDeckOpenRef.current) break
           if (event.toolName) {
             const toolName = event.toolName
             const output = event.toolOutput
@@ -1469,7 +1473,7 @@ export const CompanionView: React.FC = () => {
           setIsExecuting(false)
           isExecutingRef.current = false
           // In Editor Mode, Capri never speaks. Only in Pet Mode
-          if (event.source !== 'editor' && !isDeckOpenRef.current) {
+          if (event.source !== 'editor' && event.source !== 'phone' && !isDeckOpenRef.current) {
             const rawText = lastAssistantContentRef.current.trim()
             const textToSpeak = rawText
               .replace(/[\u{1F300}-\u{1FAFF}]|[\u{2600}-\u{27BF}]|[\u{1F000}-\u{1F02F}]|[\u{1F0A0}-\u{1F0FF}]|[\u{1F100}-\u{1F64F}]|[\u{1F680}-\u{1F6FF}]/gu, '')

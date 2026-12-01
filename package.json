@@ -1,6 +1,6 @@
 {
   "name": "capridesktop",
-  "version": "1.0.7",
+  "version": "1.1.0",
   "type": "module",
   "description": "Capri, a cyberpunk desktop companion that lives on your screen: voice chat with a local LLM, game commentary (League of Legends, Cyberpunk 2077), voice macros and a coding agent.",
   "main": "./out/main/index.js",

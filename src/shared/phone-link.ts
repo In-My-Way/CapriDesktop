@@ -52,6 +52,11 @@ export type PhoneMessage =
   | { type: 'pair'; code: string; deviceName: string; platform: string }
   /** Run a completion on the PC's brain (Ollama or her cloud model). The phone sends the whole prompt */
   | { type: 'chat'; id: string; messages: ChatTurn[]; json?: boolean }
+  /**
+   * Something said to her that the phone doesn't handle itself, for Capri Desktop's own agent (all its
+   * commands and tools, or a chat answer) without her moving: answered with ask.reply
+   */
+  | { type: 'ask'; id: string; text: string; lang: string }
   /** Capri jumps to the PC and does this there with all her desktop tools, then comes back */
   | { type: 'task'; id: string; text: string; lang: string }
   | { type: 'ping' }
@@ -64,8 +69,14 @@ export type PhoneMessage =
   /** Watch the PC live: screen.frame every so often until screen.stop */
   | { type: 'screen.start'; fps?: number }
   | { type: 'screen.stop' }
+  /** The last frame was shown: the PC sends the next one only then, so a slow phone is never flooded */
+  | { type: 'screen.ack' }
   /** Where Capri is now: she lives in one place at a time and moves when asked */
   | { type: 'presence'; where: Presence; lang?: string }
+  /** A file from the PC, found by its name: answered with file.data */
+  | { type: 'file.get'; id: string; query: string }
+  /** Turn the PC off, restart it, put it to sleep, lock it, or cancel a pending shutdown */
+  | { type: 'power'; id: string; action: PowerAction; lang?: string }
 
 /** What the PC answers or pushes */
 export type PcMessage =
@@ -87,6 +98,12 @@ export type PcMessage =
   | { type: 'screen.frame'; data: string; width: number; height: number }
   /** She moved (the user told her on the PC: "go to my phone") */
   | { type: 'presence'; where: Presence }
+  /** What Capri Desktop's agent answered; `acted` when it ran a command or a tool on the PC */
+  | { type: 'ask.reply'; id: string; text: string; acted: boolean }
+  /** Done (shutdown and restart wait `delay` seconds, so it can still be cancelled) */
+  | { type: 'power.ok'; id: string; action: PowerAction; delay: number }
+  /** The file asked for (base64), with where it was found */
+  | { type: 'file.data'; id: string; name: string; mime: string; size: number; path: string; data: string }
 
 export type LinkErrorCode =
   | 'not-paired'
@@ -99,8 +116,12 @@ export type LinkErrorCode =
   | 'version'
   | 'voice'
   | 'screen'
+  | 'not-found'
+  | 'too-big'
 
 export type LinkMessage = PhoneMessage | PcMessage
+
+export type PowerAction = 'shutdown' | 'restart' | 'sleep' | 'lock' | 'cancel'
 
 /** Where Capri is: on the phone or on the PC (never both) */
 export type Presence = 'phone' | 'pc'

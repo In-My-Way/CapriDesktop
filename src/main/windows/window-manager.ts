@@ -233,14 +233,52 @@ export class WindowManager {
     this.alwaysHotkeys = []
   }
 
-  /** Sent away with her key: hidden and quiet until it is pressed again (or Show Capri in the tray) */
+  /**
+   * Sent away with her key, or living on the phone: hidden and quiet (no screen comments, no boredom,
+   * no reactions) until she's back. A visit from the phone counts as here
+   */
   public isAway(): boolean {
-    return consciousnessService.isAway()
+    return consciousnessService.isAway() || (this.onPhone && !this.phoneVisit)
   }
 
   public toggleAway(): boolean {
-    this.setAway(!this.isAway())
+    // On the phone, "Show Capri" brings her back to the desktop
+    if (this.onPhone && !consciousnessService.isAway()) {
+      this.phoneRecall?.()
+      return false
+    }
+    this.setAway(!consciousnessService.isAway())
     return this.isAway()
+  }
+
+  /** Who brings her back from the phone (the phone link: it tells the phone too) */
+  private phoneRecall: (() => void) | null = null
+  public setPhoneRecall(fn: () => void): void {
+    this.phoneRecall = fn
+  }
+
+  // Her voice: the renderer says when it starts and stops, so a visit can wait for her to finish
+  private speaking = false
+  private speechChangedAt = 0
+
+  public setCompanionSpeaking(on: boolean): void {
+    if (on === this.speaking) return
+    this.speaking = on
+    this.speechChangedAt = Date.now()
+  }
+
+  /**
+   * Waits until she has said what she's saying: for it to start (the voice takes a moment to be made)
+   * and then to end. Gives up after maxMs, or if nothing starts within startWithinMs
+   */
+  public async waitForSpeech(startWithinMs = 7000, maxMs = 25000): Promise<void> {
+    const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+    const t0 = Date.now()
+    while (!this.speaking && this.speechChangedAt < t0 && Date.now() - t0 < startWithinMs) await sleep(120)
+    while (Date.now() - t0 < maxMs) {
+      if (!this.speaking && Date.now() - this.speechChangedAt > 450) return
+      await sleep(120)
+    }
   }
 
   private inMinecraft = false
@@ -333,7 +371,7 @@ export class WindowManager {
   public phoneVisitStart(): void {
     const win = this.companionWin
     if (this.phoneVisit || !win || win.isDestroyed() || this.inMinecraft) return
-    this.phoneVisit = { wasAway: this.isAway(), inDeck: this.isDeckVisible(), onPhone: this.onPhone }
+    this.phoneVisit = { wasAway: consciousnessService.isAway(), inDeck: this.isDeckVisible(), onPhone: this.onPhone }
     if (this.phoneVisit.wasAway) this.setAway(false)
     else if (this.phoneVisit.inDeck) this.showCompanionCameo()
     if (!this.phoneVisit.inDeck) {

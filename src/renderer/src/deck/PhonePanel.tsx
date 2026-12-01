@@ -76,6 +76,21 @@ export const PhonePanel: React.FC = () => {
           {status.enabled && status.error && status.error !== 'port-busy' && <span className="text-red-400">{fill(t('phone_error'), { error: status.error })}</span>}
         </div>
 
+        {status.devices.length > 0 && (
+          <div className="cp-cut border border-[#3c1c1d] bg-[#210f10] px-4 py-3 flex items-center gap-3">
+            <Smartphone size={16} className={status.presence === 'phone' ? 'text-cyan-300 shrink-0' : 'text-[var(--cp-red)] shrink-0'} />
+            <span className="flex-1 text-[14px] text-stone-200">{status.presence === 'phone' ? t('phone_wherePhone') : t('phone_wherePc')}</span>
+            <button
+              type="button"
+              disabled={busy || (status.presence === 'pc' && !status.devices.some((d) => d.online))}
+              onClick={() => void run(() => window.api.phoneLink.move(status.presence === 'phone' ? 'pc' : 'phone'))}
+              className="cp-cut px-3 py-1.5 text-[12px] font-semibold bg-[#3c1c1d] border border-[#612f30] hover:bg-[#4a2223] text-white cursor-pointer disabled:opacity-40 disabled:cursor-default"
+            >
+              {status.presence === 'phone' ? t('phone_bringPc') : t('phone_sendPhone')}
+            </button>
+          </div>
+        )}
+
         {status.pairing ? (
           <div className="cp-cut border border-[var(--cp-red)] bg-[#160a0b] p-4 flex gap-5 items-center">
             <img src={status.pairing.qr} alt="QR" className="w-[180px] h-[180px] shrink-0 [image-rendering:pixelated]" />

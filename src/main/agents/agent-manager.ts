@@ -34,7 +34,7 @@ export class AgentManager extends EventEmitter {
   private currentCompanionState: CompanionEmotionState = 'standing'
   private isRunning = false
   private isClosedActionActive = false
-  private activePromptSource: 'pet' | 'editor' = 'editor'
+  private activePromptSource: 'pet' | 'editor' | 'phone' = 'editor'
   /** A Dev Mode task is in progress (its end triggers the wake-up even if the user did something else) */
   private devTaskRunning = false
   private devTaskStartedAt = 0
@@ -86,6 +86,13 @@ export class AgentManager extends EventEmitter {
     windowManager.broadcast(IPC_CHANNELS.AGENT_EVENT, event)
     // And to the main-process services that follow a prompt (a task sent from the phone)
     this.emit('agent-event', event)
+
+    // Asked from the phone: the phone shows the answer; here no emotions, no result popping up
+    if (this.activePromptSource === 'phone') {
+      if (event.type === 'session.started') this.isRunning = true
+      if (event.type === 'session.finished' || event.type === 'session.error') this.isRunning = false
+      return
+    }
 
     // In Editor mode, check if task is finished and if user switched away to another app
     if (this.activePromptSource === 'editor') {
@@ -268,9 +275,9 @@ export class AgentManager extends EventEmitter {
   }
 
   /** Services that answer some requests themselves before the model sees them ("go to my phone") */
-  private promptInterceptors: ((prompt: string, source: 'pet' | 'editor') => Promise<boolean> | boolean)[] = []
+  private promptInterceptors: ((prompt: string, source: 'pet' | 'editor' | 'phone') => Promise<boolean> | boolean)[] = []
 
-  public addPromptInterceptor(fn: (prompt: string, source: 'pet' | 'editor') => Promise<boolean> | boolean): void {
+  public addPromptInterceptor(fn: (prompt: string, source: 'pet' | 'editor' | 'phone') => Promise<boolean> | boolean): void {
     this.promptInterceptors.push(fn)
   }
 
@@ -278,7 +285,7 @@ export class AgentManager extends EventEmitter {
     prompt: string,
     projectPath: string,
     _mode?: AgentMode,
-    source: 'pet' | 'editor' = 'editor'
+    source: 'pet' | 'editor' | 'phone' = 'editor'
   ): Promise<void> {
     for (const intercept of this.promptInterceptors) {
       try {

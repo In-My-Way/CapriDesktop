@@ -683,6 +683,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.VOICE_STT_STATE, () => voiceService.getSttState())
   ipcMain.handle(IPC_CHANNELS.VOICE_WARM_STT, () => voiceService.warmStt())
   ipcMain.on(IPC_CHANNELS.COMPANION_READY, () => markCompanionReady())
+  ipcMain.on(IPC_CHANNELS.COMPANION_SPEAKING, (_event, on: unknown) => windowManager.setCompanionSpeaking(on === true))
   ipcMain.handle(IPC_CHANNELS.ARROW_KEYS_GET, () => consciousnessService.getArrowKeysEnabled())
   ipcMain.handle(IPC_CHANNELS.ARROW_KEYS_SET, (_event, enabled: boolean) => {
     windowManager.setArrowKeysEnabled(!!enabled)

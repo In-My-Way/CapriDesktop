@@ -152,6 +152,7 @@ export interface IElectronAPI {
     warmSupporters: () => Promise<void>
     onStateChanged: (callback: (state: CompanionEmotionState) => void) => () => void
     ready: () => void
+    speaking: (on: boolean) => void
     onSpeechChanged: (callback: (payload: { text: string; durationMs: number; speakVoice?: boolean; live?: boolean; cameo?: boolean }) => void) => () => void
     onPortal: (callback: (direction: 'out' | 'in' | 'clear') => void) => () => void
     onLanguageChanged: (callback: (lang: string) => void) => () => void
@@ -289,6 +290,7 @@ export interface IElectronAPI {
     startPairing: () => Promise<PhoneLinkStatus>
     cancelPairing: () => Promise<PhoneLinkStatus>
     unpair: (id: string) => Promise<PhoneLinkStatus>
+    move: (where: 'pc' | 'phone') => Promise<PhoneLinkStatus>
     onStatus: (callback: (status: PhoneLinkStatus) => void) => () => void
   }
   minecraft: {

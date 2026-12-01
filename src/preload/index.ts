@@ -262,6 +262,9 @@ const api = {
     /** Her window is listening for lines: whatever waited for it (the patch notes) can be said */
     ready: (): void => ipcRenderer.send(IPC_CHANNELS.COMPANION_READY),
 
+    /** She started or stopped talking (synthesis included) */
+    speaking: (on: boolean): void => ipcRenderer.send(IPC_CHANNELS.COMPANION_SPEAKING, on),
+
     onSpeechChanged: (
       callback: (payload: { text: string; durationMs: number; speakVoice?: boolean; live?: boolean }) => void
     ): (() => void) => {
@@ -559,6 +562,7 @@ const api = {
     startPairing: (): Promise<PhoneLinkStatus> => ipcRenderer.invoke(IPC_CHANNELS.PHONE_LINK_PAIR),
     cancelPairing: (): Promise<PhoneLinkStatus> => ipcRenderer.invoke(IPC_CHANNELS.PHONE_LINK_CANCEL),
     unpair: (id: string): Promise<PhoneLinkStatus> => ipcRenderer.invoke(IPC_CHANNELS.PHONE_LINK_UNPAIR, id),
+    move: (where: 'pc' | 'phone'): Promise<PhoneLinkStatus> => ipcRenderer.invoke(IPC_CHANNELS.PHONE_LINK_MOVE, where),
     onStatus: (callback: (status: PhoneLinkStatus) => void): (() => void) => {
       const subscription = (_event: IpcRendererEvent, status: PhoneLinkStatus): void => callback(status)
       ipcRenderer.on(IPC_CHANNELS.PHONE_LINK_STATUS, subscription)
