@@ -1368,7 +1368,9 @@ def qwen_accelerator_problem(device: str, expected: str, torch_version: str) -> 
         return ""
     gpu = "an NVIDIA GPU" if expected == "cuda" else "the Apple GPU"
     return (f"This PC has {gpu} but PyTorch {torch_version} cannot use it (CPU-only build, or a CUDA driver that is too old). "
-            "Qwen3-TTS would run on the CPU, which is far too slow. Run the Qwen3-TTS install again to repair PyTorch.")
+            "Qwen3-TTS would run on the CPU, which is far too slow. Run the Qwen3-TTS install again to repair PyTorch. "
+            "If the card is an older one that this PyTorch build does not support (Pascal or Maxwell, for example), "
+            "the install cannot fix it: set the environment variable CAPRI_QWEN_ALLOW_CPU=1 and restart Capri to run Qwen3-TTS on the CPU anyway (slow).")
 
 
 def qwen_declared_requirements():

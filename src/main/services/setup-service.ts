@@ -651,7 +651,7 @@ export class SetupService {
         // so they are listed first and replaced by copies once everything else is unpacked
         const linksWork = canCreateSymlink(dest)
         const links = linksWork ? [] : parseTarLinks((await quick('tar', ['--zstd', '-tvf', archive], 60000)).out)
-        if (!linksWork) log('ollama', `This disk has no symbolic links: ${links.length} of them become real copies.`)
+        if (!linksWork) log('ollama', `Symbolic links are not available here (disk format or missing permission): ${links.length} of them become real copies.`)
         await run('tar', ['--zstd', '-xf', archive, '-C', dest, '--no-same-owner'], (l) => log('ollama', l))
         if (links.length) {
           const missing = materializeLinks(dest, links)
@@ -846,7 +846,7 @@ export class SetupService {
     // What a bug report needs to know about where this runs
     const free = freeBytesAt(hf)
     log(step, `Voice environment: ${envPython}`)
-    log(step, `Model folder: ${path.join(hf, 'hub')} (${free === null ? 'free space unknown' : `${(free / 1024 ** 3).toFixed(1)} GB free`}; symbolic links ${canCreateSymlink(hf) ? 'work there' : 'do not work there (exFAT or FAT32?), so the model is stored as plain files'})`)
+    log(step, `Model folder: ${path.join(hf, 'hub')} (${free === null ? 'free space unknown' : `${(free / 1024 ** 3).toFixed(1)} GB free`}; symbolic links ${canCreateSymlink(hf) ? 'work there' : 'are not available there (a disk format without them, such as exFAT or FAT32, or on Windows no permission to create them, e.g. Developer Mode is off), so the model is stored as plain files'})`)
 
     const nvidia = !isMac && (await quick('nvidia-smi', ['-L'], 5000)).ok
     const cudaIndex = nvidia ? ['--index-url', 'https://download.pytorch.org/whl/cu128'] : []
@@ -964,7 +964,7 @@ export class SetupService {
       if (!isWindows) fs.rmSync(envDir, { recursive: true, force: true })
       const layout = forceCopies ? venvArgsFor(envDir, process.platform, false) : venvArgsFor(envDir)
       usedCopies = !layout.symlinks
-      if (usedCopies && !isWindows) log('python', 'This disk has no symbolic links (exFAT or FAT32?): the environment is built with real copies.')
+      if (usedCopies && !isWindows) log('python', 'Symbolic links are not available here (disk format or missing permission): the environment is built with real copies.')
       for (const dir of layout.precreate) fs.mkdirSync(dir, { recursive: true })
       const [cmd, ...pre] = /^py -3\.\d+$/.test(sys as string) ? (sys as string).split(' ') : [sys as string]
       const code = await run(cmd, [...pre, '-m', 'venv', ...layout.args, envDir], (l) => log('python', l))
