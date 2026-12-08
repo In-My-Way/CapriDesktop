@@ -56,6 +56,11 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
     return () => clearInterval(interval)
   }, [isExecuting])
 
+  const textScrollRef = React.useRef<HTMLDivElement>(null)
+  React.useEffect(() => {
+    if (textScrollRef.current) textScrollRef.current.scrollTop = 0
+  }, [text])
+
   const displayText = personalize(
     isExecuting ? text || `${localizeLine('thinking', uiLang)}${thinkingDots}` : text || (children ? "What's on your mind, {name}?" : '')
   )
@@ -68,15 +73,15 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
   return (
     <div
       data-capri-ui="true"
-      className={`relative z-40 w-full ${compact ? 'max-w-[320px]' : 'max-w-[380px]'} mx-auto animate-fade-in font-terminal select-text pt-1`}
+      className={`relative z-40 w-full max-h-full min-h-0 flex flex-col ${compact ? 'max-w-[320px]' : 'max-w-[380px]'} mx-auto animate-fade-in font-terminal select-text pt-1`}
       style={{
         WebkitAppRegion: 'no-drag'
       } as React.CSSProperties}
     >
       {/* Outer Cyan Neon Border with Chamfered Corners (Cut Top-Left and Cut Bottom-Right) */}
-      <div className="hud-chamfer-box p-[2px] bg-[#00f0ff] shadow-[0_0_14px_rgba(0,240,255,0.4)]">
+      <div className="hud-chamfer-box p-[2px] bg-[#00f0ff] shadow-[0_0_14px_rgba(0,240,255,0.4)] flex flex-col min-h-0">
         {/* Inner Dark Surface */}
-        <div className={`hud-chamfer-box-inner bg-[#080a12]/95 backdrop-blur-xl ${compact ? 'px-2.5 py-1.5' : 'px-3.5 py-2'} relative`}>
+        <div className={`hud-chamfer-box-inner bg-[#080a12]/95 backdrop-blur-xl ${compact ? 'px-2.5 py-1.5' : 'px-3.5 py-2'} relative flex flex-col min-h-0`}>
           {/* Header Controls (Dismiss) */}
           {onClose && (
             <div className="absolute top-2 right-2.5 flex items-center gap-1.5 z-10">
@@ -95,7 +100,7 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
           )}
 
           {/* Vertical Red/Magenta Accent Line on the left */}
-          <div className={`border-l-[3px] border-[#ff003c] ${compact ? 'pl-2 pr-2.5 gap-0.5' : 'pl-3 pr-4 gap-1'} flex flex-col shadow-[-2px_0_10px_rgba(255,0,60,0.5)]`}>
+          <div className={`border-l-[3px] border-[#ff003c] ${compact ? 'pl-2 pr-2.5 gap-0.5' : 'pl-3 pr-4 gap-1'} flex flex-col min-h-0 shadow-[-2px_0_10px_rgba(255,0,60,0.5)]`}>
             {/* Real-time Voice Command Stream */}
             {(isRecordingVoice || isProcessingVoice) ? (
               <div className="flex flex-col gap-1.5 py-0.5 w-full animate-fade-in">
@@ -163,13 +168,13 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
               <>
                 {/* User prompt line (only rendered when an active user prompt exists - never shows stale prompts) */}
                 {userPrompt && (
-                  <div className="text-[11px] leading-tight text-[#8f9bb3] tracking-wide truncate">
+                  <div className="shrink-0 text-[11px] leading-tight text-[#8f9bb3] tracking-wide truncate">
                     &gt; you: {userPrompt}
                   </div>
                 )}
 
                 {/* AI Name tag in Cyberpunk Yellow: > capri */}
-                <div className="text-[12px] font-bold text-[#fcee0a] tracking-wider flex items-center gap-1.5 font-terminal lowercase">
+                <div className="shrink-0 text-[12px] font-bold text-[#fcee0a] tracking-wider flex items-center gap-1.5 font-terminal lowercase">
                   <span>&gt; capri:</span>
                   {isExecuting && (
                     <span className="text-[10px] text-[#00f0ff] animate-pulse font-normal tracking-normal uppercase">
@@ -180,7 +185,10 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
 
                 {/* AI Dialogue text */}
                 {displayText && (
-                  <div className={`${compact ? 'text-[11px] leading-tight' : 'text-[12px] leading-snug'} text-[#f8fafc] font-normal tracking-wide break-words max-h-[180px] overflow-y-auto overscroll-contain`}>
+                  <div
+                    ref={textScrollRef}
+                    className={`${compact ? 'text-[11px] leading-tight' : 'text-[12px] leading-snug'} text-[#f8fafc] font-normal tracking-wide break-words min-h-0 max-h-[180px] overflow-y-auto overscroll-contain pr-1 capri-bubble-scroll`}
+                  >
                     {displayText}
                     <span
                       className="inline-block w-1.5 h-3.5 ml-1 bg-[#00f0ff] align-middle shadow-[0_0_6px_#00f0ff]"
@@ -190,7 +198,7 @@ export const SpeechBubble: React.FC<SpeechBubbleProps> = ({
                 )}
 
                 {/* Interactive Child Elements (e.g. Minimal Input Bar on Ctrl + Click) */}
-                {children}
+                {children && <div className="shrink-0">{children}</div>}
               </>
             )}
           </div>

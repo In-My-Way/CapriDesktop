@@ -1,0 +1,1 @@
+[happy] Quick patch, {name}! [excited] Version 1.1.3 is live: long speech bubbles no longer get cut off at the top, dragging me across monitors now behaves smoothly and remembers where you put me, the scanner works across all screens on Windows, and setup won't trip over blocked Python aliases anymore.

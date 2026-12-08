@@ -27,6 +27,7 @@ public class CapriScreenWorker {
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr hdc);
     [DllImport("gdi32.dll")] static extern bool BitBlt(IntPtr dest, int dx, int dy, int w, int h, IntPtr src, int sx, int sy, int rop);
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
     [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
@@ -34,14 +35,30 @@ public class CapriScreenWorker {
 
     static ImageCodecInfo jpegCodec;
 
-    /** The region as it is on screen right now, clamped to the display */
+    public static void EnableDpiAwareness() {
+        try {
+            if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return;
+        } catch {}
+        try { SetProcessDPIAware(); } catch {}
+    }
+
+    /** The region as it is on screen right now, clamped to the virtual desktop across all monitors */
     public static Bitmap Grab(int x, int y, int width, int height) {
-        int screenW = GetSystemMetrics(0);
-        int screenH = GetSystemMetrics(1);
-        int safeX = Math.Max(0, Math.Min(x, screenW - 10));
-        int safeY = Math.Max(0, Math.Min(y, screenH - 10));
-        int safeW = Math.Max(10, Math.Min(width, screenW - safeX));
-        int safeH = Math.Max(10, Math.Min(height, screenH - safeY));
+        int vLeft = GetSystemMetrics(76);
+        int vTop = GetSystemMetrics(77);
+        int vW = GetSystemMetrics(78);
+        int vH = GetSystemMetrics(79);
+        if (vW <= 0 || vH <= 0) {
+            vLeft = 0; vTop = 0;
+            vW = GetSystemMetrics(0);
+            vH = GetSystemMetrics(1);
+        }
+        int vRight = vLeft + vW;
+        int vBottom = vTop + vH;
+        int safeX = Math.Max(vLeft, Math.Min(x, vRight - 10));
+        int safeY = Math.Max(vTop, Math.Min(y, vBottom - 10));
+        int safeW = Math.Max(10, Math.Min(width, vRight - safeX));
+        int safeH = Math.Max(10, Math.Min(height, vBottom - safeY));
         Bitmap bmp = new Bitmap(safeW, safeH, PixelFormat.Format24bppRgb);
         IntPtr src = GetDC(IntPtr.Zero);
         using (Graphics g = Graphics.FromImage(bmp)) {
@@ -132,7 +149,7 @@ public class CapriScreenWorker {
 }
 "@
 
-[CapriScreenWorker]::SetProcessDPIAware() | Out-Null
+[CapriScreenWorker]::EnableDpiAwareness()
 
 # The Windows OCR. Without it (no OCR language installed) the worker still takes screenshots
 $ocrReady = $false

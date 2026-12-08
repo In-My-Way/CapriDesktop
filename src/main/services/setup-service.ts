@@ -152,9 +152,14 @@ function runOnce(cmd: string, args: string[], onLine: (l: string) => void, opts:
 
 function quick(cmd: string, args: string[], timeoutMs = 8000, env?: NodeJS.ProcessEnv): Promise<{ ok: boolean; out: string }> {
   return new Promise((resolve) => {
-    execFile(cmd, args, { windowsHide: true, timeout: timeoutMs, ...(env ? { env } : {}) }, (err, stdout, stderr) => {
-      resolve({ ok: !err, out: `${stdout || ''}${stderr || ''}`.trim() })
-    })
+    try {
+      execFile(cmd, args, { windowsHide: true, timeout: timeoutMs, ...(env ? { env } : {}) }, (err, stdout, stderr) => {
+        resolve({ ok: !err, out: `${stdout || ''}${stderr || ''}`.trim() })
+      })
+    } catch (err: any) {
+      // EPERM and EBUSY can throw synchronously from spawn() on Windows (e.g. Microsoft Store aliases)
+      resolve({ ok: false, out: String(err?.code || err?.message || err) })
+    }
   })
 }
 

@@ -283,21 +283,7 @@ export function registerIpcHandlers(): void {
   ipcMain.handle(
     IPC_CHANNELS.COMPANION_MOVE_BY,
     (_event, payload: { dx: number; dy: number }) => {
-      const win = windowManager.getCompanionWindow()
-      if (win && !win.isDestroyed()) {
-        const bounds = win.getBounds()
-        const newX = bounds.x + payload.dx
-        const newY = bounds.y + payload.dy
-        // With the size given too: setPosition alone grows the window on scaled screens
-        win.setBounds({ x: newX, y: newY, width: bounds.width, height: bounds.height }, false)
-        if (windowManager.isGamingModeActive()) {
-          windowManager.setSavedGamingPosition({ x: newX, y: newY })
-        } else {
-          roamingManager.notifyUserDrag(newX, newY)
-        }
-        return { x: newX, y: newY }
-      }
-      return null
+      return windowManager.moveCompanionBy(payload.dx, payload.dy)
     }
   )
 

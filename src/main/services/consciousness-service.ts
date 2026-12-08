@@ -309,6 +309,7 @@ class ConsciousnessService {
   }
 
   public setCompanionDisplayId(id: number): void {
+    if (this.data.companionDisplayId === id) return
     this.data.companionDisplayId = id
     this.save()
   }

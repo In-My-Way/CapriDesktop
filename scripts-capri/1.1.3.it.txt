@@ -1,0 +1,1 @@
+[happy] Piccola patch veloce, {name}! [excited] È uscita la 1.1.3: i miei dialoghi lunghi non si tagliano più in alto, trascinarmi tra più monitor ora è fluido e ricorda su quale schermo mi lasci, lo scanner funziona su tutti gli schermi su Windows e l'installazione non si blocca più cercando Python.

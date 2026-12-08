@@ -31,17 +31,36 @@ public class NativeScreenCapture {
     public static extern bool SetProcessDPIAware();
 
     [DllImport("user32.dll")]
+    public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+
+    [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int nIndex);
 
-    public static byte[] Capture(int x, int y, int width, int height, int maxSide, long quality) {
-        SetProcessDPIAware();
-        int screenW = GetSystemMetrics(0); // SM_CXSCREEN
-        int screenH = GetSystemMetrics(1); // SM_CYSCREEN
+    public static void EnableDpiAwareness() {
+        try {
+            if (SetProcessDpiAwarenessContext(new IntPtr(-4))) return; // Per-Monitor V2
+        } catch {}
+        try { SetProcessDPIAware(); } catch {}
+    }
 
-        int safeX = Math.Max(0, Math.Min(x, screenW - 10));
-        int safeY = Math.Max(0, Math.Min(y, screenH - 10));
-        int safeW = Math.Max(10, Math.Min(width, screenW - safeX));
-        int safeH = Math.Max(10, Math.Min(height, screenH - safeY));
+    public static byte[] Capture(int x, int y, int width, int height, int maxSide, long quality) {
+        EnableDpiAwareness();
+        int vLeft = GetSystemMetrics(76);   // SM_XVIRTUALSCREEN
+        int vTop = GetSystemMetrics(77);    // SM_YVIRTUALSCREEN
+        int vW = GetSystemMetrics(78);      // SM_CXVIRTUALSCREEN
+        int vH = GetSystemMetrics(79);      // SM_CYVIRTUALSCREEN
+        if (vW <= 0 || vH <= 0) {
+            vLeft = 0; vTop = 0;
+            vW = GetSystemMetrics(0);       // SM_CXSCREEN
+            vH = GetSystemMetrics(1);       // SM_CYSCREEN
+        }
+        int vRight = vLeft + vW;
+        int vBottom = vTop + vH;
+
+        int safeX = Math.Max(vLeft, Math.Min(x, vRight - 10));
+        int safeY = Math.Max(vTop, Math.Min(y, vBottom - 10));
+        int safeW = Math.Max(10, Math.Min(width, vRight - safeX));
+        int safeH = Math.Max(10, Math.Min(height, vBottom - safeY));
 
         IntPtr hdcSrc = GetDC(IntPtr.Zero);
         using (Bitmap fullBmp = new Bitmap(safeW, safeH, PixelFormat.Format24bppRgb)) {
