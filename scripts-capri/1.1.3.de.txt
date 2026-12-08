@@ -1,0 +1,1 @@
+[happy] Kurzer Patch, {name}! [excited] Version 1.1.3 ist da: Lange Sprechblasen werden oben nicht mehr abgeschnitten, das Ziehen zwischen Monitoren läuft jetzt sauber und merkt sich deinen Bildschirm, der Scanner funktioniert auf allen Windows-Monitoren und das Setup stolpert nicht mehr über gesperrte Python-Aliase.
