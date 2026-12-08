@@ -1804,6 +1804,8 @@ export const CompanionView: React.FC = () => {
     }
 
     let lastMoveAt=0
+    let exitedTabMode = false
+    const startedInTabMode = isTabMode
     const shake=new ShakeDetector()
     let shaken=false
     const onMouseMove = (moveEvent: MouseEvent) => {
@@ -1824,7 +1826,8 @@ export const CompanionView: React.FC = () => {
           triggerScaredReaction()
         }
         dragStartRef.current.moved = true
-        if (isTabMode) {
+        if (startedInTabMode && !exitedTabMode) {
+          exitedTabMode = true
           setTabMode(false)
           if (window.api?.companion?.setTabMode) {
             window.api.companion.setTabMode(false, true)
@@ -1855,10 +1858,12 @@ export const CompanionView: React.FC = () => {
           return
         }
 
-        // Requirement: "cuando la arrastro que deje de estar en modo sentada"
-        setTabMode(false)
-        if (window.api?.companion?.setTabMode) {
-          window.api.companion.setTabMode(false, true)
+        // Only exit tab mode if we started in tab mode and haven't already switched on drag start
+        if (startedInTabMode && !exitedTabMode) {
+          setTabMode(false)
+          if (window.api?.companion?.setTabMode) {
+            window.api.companion.setTabMode(false, true)
+          }
         }
 
         if (isScaredGrab || shaken) {
@@ -2156,10 +2161,10 @@ export const CompanionView: React.FC = () => {
         {/* Downward Speech Bubble strictly below Capri */}
         {isBubbleVisible && (
           <div
-            className="w-full flex flex-col items-center z-40 select-none mt-1 px-3 animate-fade-in"
+            className="w-full flex-1 min-h-0 flex flex-col items-center justify-start z-40 select-none mt-1 pb-2 px-3 animate-fade-in"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            <div className="w-full flex flex-col items-center max-w-[350px]">
+            <div className="w-full h-full min-h-0 flex flex-col items-center justify-start max-w-[350px]">
               <SpeechBubble
                 text={bubbleText}
                 userPrompt={activeUserPrompt}
@@ -2282,14 +2287,15 @@ export const CompanionView: React.FC = () => {
           Speech bubble sits directly on top of Capri's head without an empty void.
           Ample headroom so Ctrl + Click input is never clipped at the top!
           ========================================================================= */}
-      <div className="w-full flex flex-col items-center justify-end flex-shrink-0 pb-1">
+      <div className="w-full h-full min-h-0 flex flex-col items-center justify-end pb-1">
         {isBubbleVisible && (
           <div
-            className="w-full flex flex-col items-center z-40 select-none mb-1 px-3"
+            className="w-full flex-1 min-h-0 flex flex-col items-center justify-end z-40 select-none mb-1 px-3"
             style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           >
-            <div className={`w-full flex flex-col items-center animate-fade-in ${isTabMode ? 'max-w-[320px]' : 'max-w-[380px]'}`}>
-              <SpeechBubble
+            <div className={`w-full h-full min-h-0 flex flex-col items-center justify-end animate-fade-in ${isTabMode ? 'max-w-[320px]' : 'max-w-[380px]'}`}>
+              <div className="w-full flex-1 min-h-0 flex flex-col justify-end">
+                <SpeechBubble
                 text={bubbleText}
                 userPrompt={activeUserPrompt}
                 state={desktopCompanionState}
@@ -2384,12 +2390,13 @@ export const CompanionView: React.FC = () => {
                     </button>
                   </form>
                 )}
-              </SpeechBubble>
+                </SpeechBubble>
+              </div>
 
               {/* Discreet floating status & voice pill below bubble */}
               {!isTabMode && (
                 <div
-                  className="mt-1 flex items-center gap-1.5"
+                  className="mt-1 shrink-0 flex items-center gap-1.5"
                   style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
                 >
                   <button
@@ -2565,7 +2572,7 @@ export const CompanionView: React.FC = () => {
           onMouseDown={handleCapriMouseDown}
           onContextMenu={handleCapriContextMenu}
           data-capri-avatar="true"
-          className={`w-full ${isTabMode ? 'h-[190px]' : 'h-[235px]'} flex items-end justify-center relative z-10 cursor-pointer overflow-visible select-none`}
+          className={`w-full shrink-0 ${isTabMode ? 'h-[190px]' : 'h-[235px]'} flex items-end justify-center relative z-10 cursor-pointer overflow-visible select-none`}
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         >
           {/* Always-listening indicator: visible the whole time she's listening (Right arrow toggles) */}

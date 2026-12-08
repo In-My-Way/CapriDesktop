@@ -751,6 +751,12 @@ export class WindowManager {
       let y = workArea.y + workArea.height - height - 20
 
       if (keepPosition && this.companionWin && !this.companionWin.isDestroyed()) {
+        if (!this.isTabModeActive()) {
+          this.companionWin.setAlwaysOnTop(true, 'screen-saver', 1)
+          this.broadcast(IPC_CHANNELS.COMPANION_SET_TAB_MODE, false)
+          this.broadcast(IPC_CHANNELS.COMPANION_STATE_CHANGED, 'standing')
+          return false
+        }
         const cur = this.companionWin.getBounds()
         // Anchor bottom-center so Capri stays exactly under the cursor when switching window dimensions
         const targetX = cur.x + Math.round((cur.width - width) / 2)
@@ -845,9 +851,33 @@ export class WindowManager {
     return true
   }
 
-  /** The screen she's on, so moving her to another monitor keeps her there */
+  /** Moves the companion window by a delta, preserving expected size across DPI boundaries and remembering the display */
+  public moveCompanionBy(dx: number, dy: number): { x: number; y: number } | null {
+    const win = this.companionWin
+    if (!win || win.isDestroyed()) return null
+    const bounds = win.getBounds()
+    const size = this.companionSize(this.isGamingMode ? 'gaming' : this.isTabModeActive() ? 'tab' : 'desktop')
+    const newX = Math.round(bounds.x + dx)
+    const newY = Math.round(bounds.y + dy)
+    // Passing expected size prevents Windows/Electron from growing or shrinking the window on mixed-DPI transitions
+    win.setBounds({ x: newX, y: newY, width: size.width, height: size.height }, false)
+    const center = { x: Math.round(newX + size.width / 2), y: Math.round(newY + size.height / 2) }
+    const display = screen.getDisplayNearestPoint(center)
+    consciousnessService.setCompanionDisplayId(display.id)
+    if (this.isGamingMode) {
+      this.savedGamingPosition = { x: newX, y: newY }
+    } else {
+      roamingManager.notifyUserDrag(newX, newY)
+    }
+    return { x: newX, y: newY }
+  }
+
+  /** The screen she's on (by window center), so moving her to another monitor keeps her there */
   private currentDisplay(): Electron.Display {
-    if (this.companionWin && !this.companionWin.isDestroyed()) return screen.getDisplayMatching(this.companionWin.getBounds())
+    if (this.companionWin && !this.companionWin.isDestroyed()) {
+      const b = this.companionWin.getBounds()
+      return screen.getDisplayNearestPoint({ x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) })
+    }
     return screen.getPrimaryDisplay()
   }
 
