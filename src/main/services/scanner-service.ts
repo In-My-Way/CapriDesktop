@@ -329,15 +329,14 @@ export class ScannerService {
 
   /**
    * On some Windows PCs with two GPUs, Electron lists the screens without a display id, so none
-   * matches the frame. The Windows capture still works, but it only sees the main display
+   * matches the frame. Fall back to native Windows GDI capture across the full virtual desktop.
    */
   private async captureThroughWindows(
-    display: Electron.Display,
+    _display: Electron.Display,
     region: { x: number; y: number; width: number; height: number },
     maxSide: number
   ): Promise<{ base64: string; width: number; height: number; rawBuffer: Buffer; bitmap: Buffer } | null> {
     if (process.platform !== 'win32') return null
-    if (display.id !== screen.getPrimaryDisplay().id) throw new Error('Capri can only capture the main display on this PC. Move the frame to the main display.')
     const capture = await this.captureDisplayRegion(region, maxSide)
     return capture && { ...capture, bitmap: nativeImage.createFromBuffer(capture.rawBuffer).toBitmap() }
   }
@@ -1125,10 +1124,24 @@ Analyze the drawing, logo, emblem, symbol, or illustration inside this frame car
     const scale = currentDisplay.scaleFactor || 1
 
     if (process.platform === 'win32') {
-      const physX = Math.round((bounds.x - currentDisplay.bounds.x) * scale)
-      const physY = Math.round((bounds.y - currentDisplay.bounds.y) * scale)
-      const physW = Math.round(bounds.width * scale)
-      const physH = Math.round(bounds.height * scale)
+      let physX = Math.round((bounds.x - currentDisplay.bounds.x) * scale)
+      let physY = Math.round((bounds.y - currentDisplay.bounds.y) * scale)
+      let physW = Math.round(bounds.width * scale)
+      let physH = Math.round(bounds.height * scale)
+      try {
+        const phys = screen.dipToScreenRect(null, {
+          x: Math.round(bounds.x),
+          y: Math.round(bounds.y),
+          width: Math.max(1, Math.round(bounds.width)),
+          height: Math.max(1, Math.round(bounds.height))
+        })
+        if (phys.width > 0 && phys.height > 0) {
+          physX = phys.x
+          physY = phys.y
+          physW = phys.width
+          physH = phys.height
+        }
+      } catch {}
 
       // The worker that stays open answers in under 100ms; a PowerShell per screenshot, over a second
       const look = await lookAtScreen({ x: physX, y: physY, w: physW, h: physH, jpeg: true, maxSide, quality: 85 })
