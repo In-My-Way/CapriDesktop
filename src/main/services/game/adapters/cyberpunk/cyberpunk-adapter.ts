@@ -425,7 +425,10 @@ export class CyberpunkAdapter extends EventEmitter implements GameAdapter {
       ...command
     }
     const jsonStr = JSON.stringify(payload)
-    const candidateDirs = this.getCandidateTelemetryDirs()
+    const bundledModDir = path.resolve(assetPath('game_data', 'cyberpunk_mod'))
+    const candidateDirs = this.getCandidateTelemetryDirs().filter(
+      (dir) => path.resolve(dir) !== bundledModDir
+    )
     let written = false
 
     for (const dir of candidateDirs) {
@@ -471,6 +474,10 @@ export class CyberpunkAdapter extends EventEmitter implements GameAdapter {
     kind: 'gig' | 'mission' | 'main' | 'any' = 'gig',
     quiet = false
   ): Promise<CyberpunkGig | null> {
+    if (!this.isCyberpunkActive()) {
+      this.lastRecommendationTimedOut = false
+      return null
+    }
     return new Promise(async (resolve) => {
       let resolved = false
       this.lastRecommendationTimedOut = false
