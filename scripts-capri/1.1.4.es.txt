@@ -1,0 +1,1 @@
+[happy] ¡Parche rápido, {name}! [excited] Salió la versión 1.1.4: hablar conmigo usando palabras como "question" o "request" ya no dispara por error comandos de misiones de Cyberpunk 2077 ni el aviso de que el juego no respondió cuando ni siquiera estás en Night City.

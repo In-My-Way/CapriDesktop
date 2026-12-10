@@ -1,0 +1,1 @@
+[happy] Hotfix rapidinho, {name}! [excited] A versão 1.1.4 chegou: conversar comigo usando palavras como "question" ou "request" não dispara mais por engano comandos de missão de Cyberpunk 2077 nem o aviso de que o jogo não respondeu quando você nem está em Night City.

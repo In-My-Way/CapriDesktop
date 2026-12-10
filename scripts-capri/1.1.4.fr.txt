@@ -1,0 +1,1 @@
+[happy] Petit correctif rapide, {name} ! [excited] La version 1.1.4 est là : discuter avec moi avec des mots comme « question » ou « request » ne déclenche plus par erreur les commandes de mission Cyberpunk 2077 ni le message disant que le jeu n'a pas répondu quand tu n'es même pas à Night City.

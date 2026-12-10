@@ -1,0 +1,1 @@
+[happy] Quick hotfix, {name}! [excited] Version 1.1.4 is live: asking me normal questions with words like "question" or "request" won't accidentally trigger Cyberpunk 2077 mission commands or the "game hasn't answered yet" message anymore when you're not even in Night City.
