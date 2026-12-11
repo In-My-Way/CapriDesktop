@@ -3674,17 +3674,20 @@ DIRECTIVES FOR FORMATTING AND REASONING:
     }
 
     // 5.5 Cyberpunk Next Gig Recommendation Query ("ey, cual seria el siguiente gig que deberiamos hacer?", "what gig should we do next?")
+    const isCyberpunkActive = cyberpunkAdapter.isCyberpunkActive()
     const isGigQuery =
-      /(?:siguiente|pr[oó]xim[ao]|next|qu[eé]|cu[aá]l|what|which|recomiend[aá]?|suggest|dame|give\s+me).*(?:\bgigs?\b|encargo|curro|chamba)/i.test(norm) ||
-      /(?:\bgigs?\b|encargo|curro|chamba).*(?:siguiente|pr[oó]xim[ao]|next|hacer|hacemos|do|now|ahora|recomiend[aá]?|suggest)/i.test(norm) ||
-      /^(?:gig|next\s+gig|siguiente\s+gig|proximo\s+gig|próximo\s+gig)$/i.test(norm)
+      isCyberpunkActive &&
+      (/(?:\bsiguiente\b|\bpr[oó]xim[ao]\b|\bnext\b|\bqu[eé](?=$|[\s?!.,;:])|\bcu[aá]l\b|\bwhat\b|\bwhich\b|\brecomi?end[aá]?(?:me|s)?(?=$|[\s?!.,;:])|\bsuggest\b|\bdame\b|\bgive\s+me\b).*(?:\bgigs?\b|\bencargos?\b|\bcurros?\b|\bchambas?\b)/i.test(norm) ||
+        /(?:\bgigs?\b|\bencargos?\b|\bcurros?\b|\bchambas?\b).*(?:\bsiguiente\b|\bpr[oó]xim[ao]\b|\bnext\b|\bhacer\b|\bhacemos\b|\bdo\b|\bnow\b|\bahora\b|\brecomi?end[aá]?(?:me|s)?(?=$|[\s?!.,;:])|\bsuggest\b)/i.test(norm) ||
+        /^(?:gig|next\s+gig|siguiente\s+gig|pr[oó]ximo\s+gig)$/i.test(norm))
 
     const isMissionQuery =
-      /(?:siguiente|pr[oó]xim[ao]|next|qu[eé]|cu[aá]l|what|which|recomiend[aá]?|suggest|dame|give\s+me|marc[aá](?:me)?|mark).*(?:misi[oó]n|misiones|mission|quest|main\s+story|historia\s+principal)/i.test(norm) ||
-      /(?:misi[oó]n|mission|quest).*(?:siguiente|pr[oó]xim[ao]|next|hacer|hacemos|do|now|ahora|recomiend[aá]?|suggest)/i.test(norm)
+      isCyberpunkActive &&
+      (/(?:\bsiguiente\b|\bpr[oó]xim[ao]\b|\bnext\b|\bqu[eé](?=$|[\s?!.,;:])|\bcu[aá]l\b|\bwhat\b|\bwhich\b|\brecomi?end[aá]?(?:me|s)?(?=$|[\s?!.,;:])|\bsuggest\b|\bdame\b|\bgive\s+me\b|\bmarc[aá](?:me)?(?=$|[\s?!.,;:])|\bmark\b).*(?:\bmisi[oó]n(?:es)?\b|\bmissions?\b|\bquests?\b|\bmain\s+story\b|\bhistoria\s+principal\b)/i.test(norm) ||
+        /(?:\bmisi[oó]n(?:es)?\b|\bmissions?\b|\bquests?\b).*(?:\bsiguiente\b|\bpr[oó]xim[ao]\b|\bnext\b|\bhacer\b|\bhacemos\b|\bdo\b|\bnow\b|\bahora\b|\brecomi?end[aá]?(?:me|s)?(?=$|[\s?!.,;:])|\bsuggest\b)/i.test(norm))
 
     const isWhatNextQuery =
-      cyberpunkAdapter.isCyberpunkActive() &&
+      isCyberpunkActive &&
       (/(?:what|wat)\s+(?:should|do|can|could|shall)\s+(?:we|i)\s+do\s*(?:next|now)?/i.test(norm) ||
         /(?:what|wat)(?:\s+do\s+you\s+(?:think|suggest|recommend))?\s+(?:we|i)\s+(?:should|can|could|shall)\s+do(?:\s+(?:next|now|then|here|today))?[\s?.!]*$/i.test(norm) ||
         /what\s+would\s+you\s+do(?:\s+(?:next|now))?[\s?.!]*$/i.test(norm) ||
@@ -3861,7 +3864,10 @@ DIRECTIVES FOR FORMATTING AND REASONING:
         : `Scanning the Night City grid for ${targetNameEn}... Syncing with your cyber-optics to lock the GPS route.`
     }
 
-    if (/(?:desactiv[aá]|borr[aá]|quit[aá]|sac[aá]|clear|remove).*(?:marcador|marcador\s+del\s+mapa|waypoint|pin\s+del\s+mapa|ruta\s+gps)/i.test(norm)) {
+    if (
+      cyberpunkAdapter.isCyberpunkActive() &&
+      /(?:desactiv[aá]|borr[aá]|quit[aá]|sac[aá]|clear|remove).*(?:marcador|marcador\s+del\s+mapa|waypoint|pin\s+del\s+mapa|ruta\s+gps)/i.test(norm)
+    ) {
       cyberpunkAdapter.sendCommand({ action: 'clear_marker' }).catch(() => {})
       return isEs
         ? 'Marcador de mapa retirado de tu óptica, choomba.'

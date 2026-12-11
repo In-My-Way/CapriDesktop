@@ -1,0 +1,1 @@
+[happy] Kurzer Hotfix, {name}! [excited] Version 1.1.4 ist da: Normale Gespräche mit Wörtern wie „question“ oder „request“ lösen nicht mehr versehentlich Cyberpunk-2077-Missionsbefehle oder die Meldung aus, dass das Spiel nicht geantwortet hat, wenn du gar nicht in Night City bist.
